@@ -7,4 +7,6 @@ add_library(godot_fluid SHARED native/bindings.cpp native/liquid.cpp native/surf
 target_compile_features(godot_fluid PRIVATE cxx_std_20)
 target_link_libraries(godot_fluid PRIVATE godot-cpp)
 target_compile_options(godot_fluid PRIVATE -Wall -Wextra -Wno-unused-parameter)
-set_target_properties(godot_fluid PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/addons/godot_fluid/bin")
+if(NOT ANDROID)
+    set_target_properties(godot_fluid PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/addons/godot_fluid/bin")
+endif()

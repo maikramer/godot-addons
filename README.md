@@ -32,3 +32,7 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 ## Windows
 
 `tools/windows.sh` compila todos os módulos para Windows x86-64 a partir do Linux e copia as DLLs para o VaelGo. Na primeira vez baixa o llvm-mingw para `.build/`.
+
+## Android
+
+`tools/android.sh` compila todos os módulos para Android arm64 com o NDK 28 e copia as bibliotecas para `bin/android/` do VaelGo. Defina `ANDROID_NDK_HOME` para usar outro NDK.

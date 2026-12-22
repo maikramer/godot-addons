@@ -6,3 +6,4 @@ reloadable = false
 [libraries]
 linux.x86_64 = "res://addons/godot_fauna/bin/libgodot_fauna.so"
 windows.x86_64 = "res://addons/godot_fauna/bin/libgodot_fauna.dll"
+android.arm64 = "res://addons/godot_fauna/bin/android/libgodot_fauna.so"

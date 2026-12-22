@@ -5,6 +5,7 @@
 .build/
 .godot/
 bin/*.so
+**/bin/android/
 bin/*.dll
 *.tmp
 __pycache__/

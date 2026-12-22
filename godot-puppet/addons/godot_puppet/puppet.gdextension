@@ -6,3 +6,4 @@ reloadable = false
 [libraries]
 linux.x86_64 = "res://addons/godot_puppet/bin/libgodot_puppet.so"
 windows.x86_64 = "res://addons/godot_puppet/bin/libgodot_puppet.dll"
+android.arm64 = "res://addons/godot_puppet/bin/android/libgodot_puppet.so"
