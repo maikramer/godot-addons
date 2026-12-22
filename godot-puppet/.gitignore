@@ -1,0 +1,6 @@
+.build/
+.godot/
+addons/godot_puppet/bin/*.so
+*.tmp
+__pycache__/
+dist/

@@ -1,0 +1,387 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct WaveParams
+{
+    TerrainParams terrain;
+    ivec4 origins[3];
+    uvec4 counts;
+    vec4 sim;
+    vec4 band;
+    vec4 kernel[21];
+};
+
+struct ContactGpu
+{
+    vec4 centre;
+    vec4 m0;
+    vec4 m1;
+};
+
+const ivec2 _2710[4] = ivec2[](ivec2(0), ivec2(1, 0), ivec2(0, 1), ivec2(1));
+const float _2868[3] = float[](0.25, 0.5, 0.25);
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    WaveParams _m0;
+} params_1;
+
+layout(set = 0, binding = 3, std430) buffer head
+{
+    uint _m0[];
+} head_1;
+
+layout(set = 0, binding = 4, std430) readonly buffer contacts
+{
+    ContactGpu _m0[];
+} contacts_1;
+
+layout(set = 0, binding = 5, std430) readonly buffer terrain_cells
+{
+    vec4 _m0[];
+} terrain_cells_1;
+
+layout(set = 0, binding = 6, std430) readonly buffer flow_cells
+{
+    vec4 _m0[];
+} flow_cells_1;
+
+layout(set = 0, binding = 8, std430) buffer force
+{
+    float _m0[];
+} force_1;
+
+int size()
+{
+    return int(params_1._m0.counts.x);
+}
+
+ivec2 origin(uint c)
+{
+    return params_1._m0.origins[c].xy;
+}
+
+float texel_m(uint c)
+{
+    return params_1._m0.sim.x * pow(4.0, float(c));
+}
+
+vec2 centre(uint c, ivec2 w)
+{
+    return (vec2(w) + vec2(0.5)) * texel_m(c);
+}
+
+bool near_a_body(uint c, ivec2 w)
+{
+    uint i = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec2 _2809 = centre(c, w);
+    float _2816 = (2.0 * texel_m(c)) + (2.0 * texel_m(min((c + 1u), 2u)));
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < params_1._m0.counts.y))
+        {
+            break;
+        }
+        if (distance(_2809, contacts_1._m0[i].centre.xz) <= (contacts_1._m0[i].centre.w + _2816))
+        {
+            return true;
+        }
+        i++;
+        continue;
+    }
+    return false;
+}
+
+bool in_window(ivec2 w, ivec2 o)
+{
+    bool _2459 = false;
+    if (all(greaterThanEqual(w, o)))
+    {
+        _2459 = all(lessThan(w, (o + ivec2(size()))));
+    }
+    else
+    {
+        _2459 = false;
+    }
+    return _2459;
+}
+
+ivec2 slot(ivec2 w)
+{
+    return w & ivec2(size() - 1);
+}
+
+uint index(uint layer, ivec2 w)
+{
+    int _2490 = size();
+    ivec2 _2491 = slot(w);
+    return (layer * uint(_2490 * _2490)) + uint((_2491.y * _2490) + _2491.x);
+}
+
+float band_head(uint c, ivec2 w)
+{
+    float f = 0.0;
+    float q[4] = float[](0.0, 0.0, 0.0, 0.0);
+    int i = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    if (!in_window(w, origin(c)))
+    {
+        return 0.0;
+    }
+    uint _2725 = atomicAdd(head_1._m0[index(c, w)], 0u);
+    f = uintBitsToFloat(_2725);
+    if ((c + 1u) < 3u)
+    {
+        vec2 _2734 = ((vec2(w) + vec2(0.5)) / vec2(4.0)) - vec2(0.5);
+        ivec2 _2737 = ivec2(clamp(floor(_2734), vec2(-2147483648.0), vec2(2147483520.0)));
+        vec2 _2739 = _2734 - floor(_2734);
+        ivec2 _2741 = origin(c + 1u);
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound)))
+            {
+                break;
+            }
+            loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+            if (!(i < 4))
+            {
+                break;
+            }
+            ivec2 _2769 = _2737 + _2710[i];
+            if (in_window(_2769, _2741))
+            {
+                uint _2777 = atomicAdd(head_1._m0[index(3u + c, _2769)], 0u);
+                q[i] = uintBitsToFloat(_2777);
+            }
+            i++;
+            continue;
+        }
+        f -= mix(mix(q[0u], q[1u], _2739.x), mix(q[2u], q[3u], _2739.x), _2739.y);
+    }
+    return f;
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _172 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_172.y * params_2.size.x) + _172.x;
+}
+
+GridTaps grid_taps(GridParams params_2, vec2 p)
+{
+    GridTaps t = GridTaps(0u, 0u, 0u, 0u, vec2(0.0), false);
+    bool _194 = false;
+    vec2 _203 = ((p - params_2.origin) / vec2(params_2.cell)) - vec2(0.5);
+    ivec2 _210 = ivec2(clamp(floor(_203), vec2(-2147483648.0), vec2(2147483520.0)));
+    t.i00 = grid_index(params_2, _210);
+    t.i10 = grid_index(params_2, _210 + ivec2(1, 0));
+    t.i01 = grid_index(params_2, _210 + ivec2(0, 1));
+    t.i11 = grid_index(params_2, _210 + ivec2(1));
+    t.w = _203 - floor(_203);
+    vec2 _232 = p - params_2.origin;
+    if (all(greaterThanEqual(_232, vec2(0.0))))
+    {
+        _194 = all(lessThanEqual(_232, vec2(params_2.size) * params_2.cell));
+    }
+    else
+    {
+        _194 = false;
+    }
+    t.inside = _194;
+    return t;
+}
+
+vec2 velocity_at(vec2 xz)
+{
+    GridTaps _2578 = grid_taps(params_1._m0.terrain.grid, xz);
+    return mix(mix(flow_cells_1._m0[_2578.i00].xy, flow_cells_1._m0[_2578.i10].xy, vec2(_2578.w.x)), mix(flow_cells_1._m0[_2578.i01].xy, flow_cells_1._m0[_2578.i11].xy, vec2(_2578.w.x)), vec2(_2578.w.y));
+}
+
+vec2 water_at(vec2 xz)
+{
+    GridTaps _2525 = grid_taps(params_1._m0.terrain.grid, xz);
+    if (!_2525.inside)
+    {
+        return vec2(0.0);
+    }
+    vec2 _2557 = mix(mix(terrain_cells_1._m0[_2525.i00].xz, terrain_cells_1._m0[_2525.i10].xz, vec2(_2525.w.x)), mix(terrain_cells_1._m0[_2525.i01].xz, terrain_cells_1._m0[_2525.i11].xz, vec2(_2525.w.x)), vec2(_2525.w.y));
+    float _2562 = params_1._m0.terrain.misc.x + _2557.x;
+    float _2567 = max(_2557.y, params_1._m0.sim.w - _2562);
+    return vec2(_2562 + _2567, _2567);
+}
+
+void main()
+{
+    float f = 0.0;
+    bool _2869 = false;
+    int j = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (!any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(uint(size())))))
+    {
+        _2869 = gl_GlobalInvocationID.z >= 3u;
+    }
+    else
+    {
+        _2869 = true;
+    }
+    if (_2869)
+    {
+        return;
+    }
+    ivec2 _2894 = origin(gl_GlobalInvocationID.z) + ivec2(gl_GlobalInvocationID.xy);
+    if (near_a_body(gl_GlobalInvocationID.z, _2894))
+    {
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound)))
+            {
+                break;
+            }
+            loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+            if (!(j < 3))
+            {
+                break;
+            }
+            int i = 0;
+            for (;;)
+            {
+                if (all(equal(uvec2(0u), loop_bound_1)))
+                {
+                    break;
+                }
+                loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+                if (!(i < 3))
+                {
+                    break;
+                }
+                float _2956 = band_head(gl_GlobalInvocationID.z, _2894 + ivec2(i - 1, j - 1));
+                f += ((_2868[i] * _2868[j]) * _2956);
+                i++;
+                continue;
+            }
+            j++;
+            continue;
+        }
+    }
+    vec2 _2963 = centre(gl_GlobalInvocationID.z, _2894);
+    vec2 _2964 = velocity_at(_2963);
+    force_1._m0[index((4u * gl_GlobalInvocationID.z) + 0u, _2894)] = f;
+    force_1._m0[index((4u * gl_GlobalInvocationID.z) + 1u, _2894)] = water_at(_2963).y;
+    force_1._m0[index((4u * gl_GlobalInvocationID.z) + 2u, _2894)] = _2964.x;
+    force_1._m0[index((4u * gl_GlobalInvocationID.z) + 3u, _2894)] = _2964.y;
+}
+

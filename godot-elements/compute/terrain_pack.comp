@@ -1,0 +1,88 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TerrainParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) readonly buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) readonly buffer water
+{
+    float _m0[];
+} water_1;
+
+layout(set = 0, binding = 4, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _50 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_50.y * params_2.size.x) + _50.x;
+}
+
+float surface_at(ivec2 c)
+{
+    uint _142 = grid_index(params_1._m0.grid, c);
+    return bedrock_1._m0[_142] + sediment_1._m0[_142];
+}
+
+void main()
+{
+    bool _181 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _181 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _181 = true;
+    }
+    if (_181)
+    {
+        return;
+    }
+    ivec2 _201 = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 _204 = max((_201 - ivec2(1)), ivec2(0));
+    ivec2 _207 = min((_201 + ivec2(1)), (ivec2(params_1._m0.grid.size) - ivec2(1)));
+    uint _245 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    cells_1._m0[_245] = vec4(bedrock_1._m0[_245] + sediment_1._m0[_245], sediment_1._m0[_245], water_1._m0[_245], uintBitsToFloat(packHalf2x16(vec2((surface_at(ivec2(_207.x, _201.y)) - surface_at(ivec2(_204.x, _201.y))) / (float(_207.x - _204.x) * params_1._m0.grid.cell), (surface_at(ivec2(_201.x, _207.y)) - surface_at(ivec2(_201.x, _204.y))) / (float(_207.y - _204.y) * params_1._m0.grid.cell)))));
+}
+

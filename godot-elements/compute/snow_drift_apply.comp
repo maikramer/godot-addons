@@ -1,0 +1,140 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer snow
+{
+    vec4 _m0[];
+} snow_1;
+
+layout(set = 0, binding = 2, std430) buffer drift
+{
+    vec4 _m0[];
+} drift_1;
+
+bool in_grid(ivec2 c)
+{
+    bool _174 = false;
+    bool _176 = false;
+    bool _178 = false;
+    ivec2 _185 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _174 = c.y >= 0;
+    }
+    else
+    {
+        _174 = false;
+    }
+    if (_174)
+    {
+        _176 = c.x < _185.x;
+    }
+    else
+    {
+        _176 = false;
+    }
+    if (_176)
+    {
+        _178 = c.y < _185.y;
+    }
+    else
+    {
+        _178 = false;
+    }
+    return _178;
+}
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+void main()
+{
+    float swe = 0.0;
+    vec4 s = vec4(0.0);
+    bool _312 = false;
+    float depth = 0.0;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _312 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _312 = true;
+    }
+    if (_312)
+    {
+        return;
+    }
+    ivec2 _337 = ivec2(gl_GlobalInvocationID.xy);
+    uint _342 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    ivec2 _347 = mix(ivec2(-1), ivec2(1), greaterThanEqual(params_1._m0.wind.xy, vec2(0.0)));
+    swe = (snow_1._m0[_342].y - drift_1._m0[_342].x) - drift_1._m0[_342].y;
+    depth = (snow_1._m0[_342].x - drift_1._m0[_342].z) - drift_1._m0[_342].w;
+    ivec2 _366 = _337 - ivec2(_347.x, 0);
+    if (in_grid(_366))
+    {
+        uint _370 = cell_index(_366);
+        swe += drift_1._m0[_370].x;
+        depth += drift_1._m0[_370].z;
+    }
+    ivec2 _381 = _337 - ivec2(0, _347.y);
+    if (in_grid(_381))
+    {
+        uint _385 = cell_index(_381);
+        swe += drift_1._m0[_385].y;
+        depth += drift_1._m0[_385].w;
+    }
+    s = snow_1._m0[_342];
+    if (swe <= 0.0)
+    {
+        swe = 0.0;
+        depth = 0.0;
+    }
+    s.x = max(depth, 0.0);
+    s.y = swe;
+    snow_1._m0[_342] = s;
+}
+

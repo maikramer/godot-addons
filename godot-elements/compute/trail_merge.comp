@@ -1,0 +1,381 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct TrailParams
+{
+    TerrainParams terrain;
+    ivec2 origin;
+    ivec2 prev_origin;
+    uvec4 counts;
+    vec4 sim;
+    vec4 ground;
+    uvec4 mode;
+    vec4 press;
+};
+
+struct ImprintGpu
+{
+    vec4 segment;
+    vec4 shape;
+    vec4 load;
+    vec4 tile;
+};
+
+struct Ground
+{
+    float snow_m;
+    float snow_density;
+    float sediment_m;
+    float slope_deg;
+    float wetness;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TrailParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer state_a
+{
+    vec2 _m0[];
+} state_a_1;
+
+layout(set = 0, binding = 2, std430) buffer state_b
+{
+    vec2 _m0[];
+} state_b_1;
+
+layout(set = 0, binding = 3, std430) buffer stamp
+{
+    uint _m0[];
+} stamp_1;
+
+layout(set = 0, binding = 5, std430) readonly buffer terrain_cells
+{
+    vec4 _m0[];
+} terrain_cells_1;
+
+layout(set = 0, binding = 6, std430) readonly buffer cover_cells
+{
+    vec4 _m0[];
+} cover_cells_1;
+
+int size()
+{
+    return int(params_1._m0.counts.x);
+}
+
+ivec2 naga_mod(ivec2 lhs, ivec2 rhs)
+{
+    bvec2 _2421 = equal(rhs, ivec2(0));
+    bvec2 _2424 = equal(lhs, ivec2(int(0x80000000)));
+    bvec2 _2425 = equal(rhs, ivec2(-1));
+    bvec2 _2426 = bvec2(_2424.x && _2425.x, _2424.y && _2425.y);
+    ivec2 _2428 = mix(rhs, ivec2(1), bvec2(_2421.x || _2426.x, _2421.y || _2426.y));
+    return lhs - ((lhs / _2428) * _2428);
+}
+
+ivec2 world_of(ivec2 s)
+{
+    int _2463 = size();
+    return params_1._m0.origin + naga_mod(naga_mod(s - params_1._m0.origin, ivec2(_2463)) + ivec2(_2463), ivec2(_2463));
+}
+
+bool in_window(ivec2 w, ivec2 origin)
+{
+    bool _2481 = false;
+    ivec2 _2484 = w - origin;
+    if (all(greaterThanEqual(_2484, ivec2(0))))
+    {
+        _2481 = all(lessThan(_2484, ivec2(size())));
+    }
+    else
+    {
+        _2481 = false;
+    }
+    return _2481;
+}
+
+float texel_m()
+{
+    return params_1._m0.sim.x;
+}
+
+vec2 centre(ivec2 w)
+{
+    return (vec2(w) + vec2(0.5)) * texel_m();
+}
+
+bool game_ground()
+{
+    return params_1._m0.mode.x != 0u;
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _177 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_177.y * params_2.size.x) + _177.x;
+}
+
+GridTaps grid_taps(GridParams params_2, vec2 p)
+{
+    GridTaps t = GridTaps(0u, 0u, 0u, 0u, vec2(0.0), false);
+    bool _198 = false;
+    vec2 _207 = ((p - params_2.origin) / vec2(params_2.cell)) - vec2(0.5);
+    ivec2 _214 = ivec2(clamp(floor(_207), vec2(-2147483648.0), vec2(2147483520.0)));
+    t.i00 = grid_index(params_2, _214);
+    t.i10 = grid_index(params_2, _214 + ivec2(1, 0));
+    t.i01 = grid_index(params_2, _214 + ivec2(0, 1));
+    t.i11 = grid_index(params_2, _214 + ivec2(1));
+    t.w = _207 - floor(_207);
+    vec2 _239 = p - params_2.origin;
+    if (all(greaterThanEqual(_239, vec2(0.0))))
+    {
+        _198 = all(lessThanEqual(_239, vec2(params_2.size) * params_2.cell));
+    }
+    else
+    {
+        _198 = false;
+    }
+    t.inside = _198;
+    return t;
+}
+
+Ground ground_at(vec2 xz)
+{
+    Ground _flat = Ground(0.0, 0.0, 0.0, 0.0, 0.0);
+    Ground _out = Ground(0.0, 0.0, 0.0, 0.0, 0.0);
+    if (game_ground())
+    {
+        _flat.snow_m = max(params_1._m0.ground.x, 0.0);
+        _flat.snow_density = clamp(params_1._m0.ground.y, 50.0, 917.0);
+        _flat.wetness = clamp(params_1._m0.ground.z, 0.0, 1.0);
+        _flat.sediment_m = params_1._m0.ground.w;
+        _flat.slope_deg = 0.0;
+        return _flat;
+    }
+    GridTaps _2572 = grid_taps(params_1._m0.terrain.grid, xz);
+    uint _2573 = _2572.i00;
+    uint _2577 = _2572.i10;
+    uint _2580 = _2572.i01;
+    uint _2583 = _2572.i11;
+    vec4 _2608 = mix(mix(cover_cells_1._m0[_2572.i00], cover_cells_1._m0[_2572.i10], vec4(_2572.w.x)), mix(cover_cells_1._m0[_2572.i01], cover_cells_1._m0[_2572.i11], vec4(_2572.w.x)), vec4(_2572.w.y));
+    _out.snow_m = max(_2608.x, 0.0);
+    _out.snow_density = clamp((1000.0 * _2608.z) / max(_2608.x, 9.9999997473787516355514526367188e-05), 50.0, 917.0);
+    _out.sediment_m = mix(mix(terrain_cells_1._m0[_2573].y, terrain_cells_1._m0[_2577].y, _2572.w.x), mix(terrain_cells_1._m0[_2580].y, terrain_cells_1._m0[_2583].y, _2572.w.x), _2572.w.y);
+    _out.slope_deg = degrees(atan(length(mix(mix(unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2573].w)), unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2577].w)), vec2(_2572.w.x)), mix(unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2580].w)), unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2583].w)), vec2(_2572.w.x)), vec2(_2572.w.y)))));
+    _out.wetness = clamp(_2608.y, 0.0, 1.0);
+    return _out;
+}
+
+bool is_snow(Ground g)
+{
+    return g.snow_m > 0.00999999977648258209228515625;
+}
+
+void main()
+{
+    bool _2865 = false;
+    bool _2859 = false;
+    bool _2863 = false;
+    vec2 s = vec2(0.0);
+    bool _2867 = false;
+    bool _2861 = false;
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(params_1._m0.counts.x))))
+    {
+        return;
+    }
+    ivec2 _2879 = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 _2880 = world_of(_2879);
+    uint _2886 = uint((_2879.y * size()) + _2879.x);
+    s = state_a_1._m0[_2886];
+    if (!(params_1._m0.counts.z != 0u))
+    {
+        _2859 = !in_window(_2880, params_1._m0.prev_origin);
+    }
+    else
+    {
+        _2859 = true;
+    }
+    if (_2859)
+    {
+        s = vec2(0.0);
+    }
+    uint _2906 = atomicExchange(stamp_1._m0[2u * _2886], 0u);
+    float _2908 = uintBitsToFloat(_2906);
+    uint _2911 = atomicExchange(stamp_1._m0[(2u * _2886) + 1u], 0u);
+    float _2913 = uintBitsToFloat(_2911);
+    bool _2916 = s.x == 0.0;
+    if (_2916)
+    {
+        _2861 = _2908 == 0.0;
+    }
+    else
+    {
+        _2861 = false;
+    }
+    if (_2861)
+    {
+        _2863 = _2913 == 0.0;
+    }
+    else
+    {
+        _2863 = false;
+    }
+    if (_2863)
+    {
+        state_b_1._m0[_2886] = s;
+        return;
+    }
+    Ground _2932 = ground_at(centre(_2880));
+    if (_2916)
+    {
+        s.y = _2932.snow_m;
+    }
+    if (_2908 > 0.0)
+    {
+        s.x = min(s.x, -_2908);
+    }
+    else
+    {
+        if (_2913 > 0.0)
+        {
+            _2865 = s.x >= 0.0;
+        }
+        else
+        {
+            _2865 = false;
+        }
+        if (_2865)
+        {
+            s.x = max(s.x, _2913);
+        }
+    }
+    float _2963 = _2932.snow_m - s.y;
+    if (_2963 > 0.0)
+    {
+        _2867 = s.x < 0.0;
+    }
+    else
+    {
+        _2867 = false;
+    }
+    if (_2867)
+    {
+        s.x = min(s.x + _2963, 0.0);
+    }
+    s.y = _2932.snow_m;
+    if (is_snow(_2932))
+    {
+        s.x = clamp(s.x, -_2932.snow_m, 0.5 * _2932.snow_m);
+    }
+    state_b_1._m0[_2886] = s;
+}
+

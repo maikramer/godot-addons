@@ -1,0 +1,121 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer water
+{
+    float _m0[];
+} water_1;
+
+layout(set = 0, binding = 2, std430) buffer velocity
+{
+    vec2 _m0[];
+} velocity_1;
+
+layout(set = 0, binding = 4, std430) buffer velocity_rb
+{
+    vec2 _m0[];
+} velocity_rb_1;
+
+uvec2 naga_div(uvec2 lhs, uvec2 rhs)
+{
+    return lhs / mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+void main()
+{
+    float weight = 0.0;
+    uint j = 0u;
+    bool _150 = false;
+    vec2 mean = vec2(0.0);
+    vec2 momentum = vec2(0.0);
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    uvec2 _164 = naga_div(params_1._m0.grid.size, uvec2(2u));
+    if (!(gl_GlobalInvocationID.x >= _164.x))
+    {
+        _150 = gl_GlobalInvocationID.y >= _164.y;
+    }
+    else
+    {
+        _150 = true;
+    }
+    if (_150)
+    {
+        return;
+    }
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j < 2u))
+        {
+            break;
+        }
+        uint i = 0u;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i < 2u))
+            {
+                break;
+            }
+            uint _235 = ((((gl_GlobalInvocationID.y * 2u) + j) * params_1._m0.grid.size.x) + (gl_GlobalInvocationID.x * 2u)) + i;
+            weight += water_1._m0[_235];
+            momentum += (velocity_1._m0[_235] * water_1._m0[_235]);
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    if (weight >= 0.001000000047497451305389404296875)
+    {
+        mean = momentum / vec2(weight);
+    }
+    velocity_rb_1._m0[(gl_GlobalInvocationID.y * _164.x) + gl_GlobalInvocationID.x] = mean;
+}
+

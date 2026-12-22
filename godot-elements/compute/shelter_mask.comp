@@ -1,0 +1,155 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+struct Blocker
+{
+    vec4 rot[3];
+    vec3 centre;
+    vec3 extent;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer blockers
+{
+    Blocker _m0[];
+} blockers_1;
+
+layout(set = 0, binding = 2, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+layout(set = 0, binding = 3, std430) buffer shelter
+{
+    vec2 _m0[];
+} shelter_1;
+
+bool segment_hits(Blocker b, vec3 p0, vec3 p1)
+{
+    float t_in = 0.0;
+    float t_out = 1.0;
+    int a = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _169 = p0 - b.centre;
+    vec3 _171 = p1 - b.centre;
+    vec3 _184 = vec3(dot(b.rot[0].xyz, _169), dot(b.rot[1].xyz, _169), dot(b.rot[2].xyz, _169));
+    vec3 _198 = vec3(dot(b.rot[0].xyz, _171), dot(b.rot[1].xyz, _171), dot(b.rot[2].xyz, _171)) - _184;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(a < 3))
+        {
+            break;
+        }
+        if (abs((a == 2) ? _198.z : ((a == 1) ? _198.y : _198.x)) < 1.0000000116860974230803549289703e-07)
+        {
+            if (abs((a == 2) ? _184.z : ((a == 1) ? _184.y : _184.x)) > ((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            float _272 = 1.0 / ((a == 2) ? _198.z : ((a == 1) ? _198.y : _198.x));
+            float _296 = ((-((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x))) - ((a == 2) ? _184.z : ((a == 1) ? _184.y : _184.x))) * _272;
+            float _319 = (((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)) - ((a == 2) ? _184.z : ((a == 1) ? _184.y : _184.x))) * _272;
+            t_in = max(t_in, min(_296, _319));
+            t_out = min(t_out, max(_296, _319));
+        }
+        a++;
+        continue;
+    }
+    return t_in <= t_out;
+}
+
+bool sheltered(vec3 p0, vec4 ray)
+{
+    uint i = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _350 = p0 + (vec3(ray.xwy) * (500.0 / ray.w));
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < params_1._m0.flags.x))
+        {
+            break;
+        }
+        if (segment_hits(blockers_1._m0[i], p0, _350))
+        {
+            return true;
+        }
+        i++;
+        continue;
+    }
+    return false;
+}
+
+void main()
+{
+    bool _398 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _398 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _398 = true;
+    }
+    if (_398)
+    {
+        return;
+    }
+    uint _422 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    vec2 _433 = params_1._m0.grid.origin + ((vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) * params_1._m0.grid.cell);
+    vec3 _444 = vec3(_433.x, params_1._m0.terrain.y + cells_1._m0[_422].x, _433.y);
+    shelter_1._m0[_422] = vec2(sheltered(_444, params_1._m0.rain) ? 0.0 : 1.0, sheltered(_444, params_1._m0.snow_ray) ? 0.0 : 1.0);
+}
+

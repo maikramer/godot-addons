@@ -1,0 +1,210 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct Gust
+{
+    vec4 a;
+    vec4 b;
+};
+
+struct Params
+{
+    uvec4 size;
+    ivec4 origin;
+    ivec4 prev_origin;
+    vec4 wind;
+    vec4 forcing;
+    vec4 misc;
+    vec4 noise_offset;
+    TerrainParams terrain;
+    Gust gusts[16];
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    Params _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer vel_in
+{
+    vec4 _m0[];
+} vel_in_1;
+
+layout(set = 0, binding = 2, std430) buffer vel_out
+{
+    vec4 _m0[];
+} vel_out_1;
+
+layout(set = 0, binding = 3, std430) buffer solid
+{
+    uint _m0[];
+} solid_1;
+
+ivec3 dims()
+{
+    return ivec3(params_1._m0.size.xyz);
+}
+
+ivec3 naga_mod(ivec3 lhs, ivec3 rhs)
+{
+    bvec3 _963 = equal(rhs, ivec3(0));
+    bvec3 _968 = equal(lhs, ivec3(int(0x80000000)));
+    bvec3 _969 = equal(rhs, ivec3(-1));
+    bvec3 _970 = bvec3(_968.x && _969.x, _968.y && _969.y, _968.z && _969.z);
+    ivec3 _973 = mix(rhs, ivec3(1), bvec3(_963.x || _970.x, _963.y || _970.y, _963.z || _970.z));
+    return lhs - ((lhs / _973) * _973);
+}
+
+uint slot(ivec3 w)
+{
+    ivec3 _2396 = dims();
+    ivec3 _2399 = naga_mod(naga_mod(w, _2396) + _2396, _2396);
+    return uint(_2399.x + (_2396.x * (_2399.y + (_2396.y * _2399.z))));
+}
+
+uint at(ivec3 g)
+{
+    return slot(params_1._m0.origin.xyz + min(max(g, ivec3(0)), (dims() - ivec3(1))));
+}
+
+bool is_solid(ivec3 g)
+{
+    return solid_1._m0[at(g)] != 0u;
+}
+
+float cell()
+{
+    return params_1._m0.misc.x;
+}
+
+vec4 sample_in(vec3 gp)
+{
+    vec3 _2650 = gp - vec3(0.5);
+    ivec3 _2653 = ivec3(clamp(floor(_2650), vec3(-2147483648.0), vec3(2147483520.0)));
+    vec3 _2655 = _2650 - floor(_2650);
+    return mix(mix(mix(vel_in_1._m0[at(_2653)], vel_in_1._m0[at(_2653 + ivec3(1, 0, 0))], vec4(_2655.x)), mix(vel_in_1._m0[at(_2653 + ivec3(0, 1, 0))], vel_in_1._m0[at(_2653 + ivec3(1, 1, 0))], vec4(_2655.x)), vec4(_2655.y)), mix(mix(vel_in_1._m0[at(_2653 + ivec3(0, 0, 1))], vel_in_1._m0[at(_2653 + ivec3(1, 0, 1))], vec4(_2655.x)), mix(vel_in_1._m0[at(_2653 + ivec3(0, 1, 1))], vel_in_1._m0[at(_2653 + ivec3(1))], vec4(_2655.x)), vec4(_2655.y)), vec4(_2655.z));
+}
+
+void main()
+{
+    if (any(greaterThanEqual(gl_GlobalInvocationID, params_1._m0.size.xyz)))
+    {
+        return;
+    }
+    ivec3 _2767 = ivec3(gl_GlobalInvocationID);
+    uint _2768 = at(_2767);
+    if (is_solid(_2767))
+    {
+        vel_out_1._m0[_2768] = vec4(0.0);
+        return;
+    }
+    vel_out_1._m0[_2768] = sample_in((vec3(_2767) + vec3(0.5)) - (vel_in_1._m0[_2768].xyz * (params_1._m0.misc.y / cell())));
+}
+

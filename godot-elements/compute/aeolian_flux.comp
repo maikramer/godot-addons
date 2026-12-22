@@ -1,0 +1,176 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct AeolianParams
+{
+    GridParams grid;
+    vec4 wind;
+    vec4 law;
+    vec4 _step;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    AeolianParams _m0;
+} params_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) buffer cap
+{
+    float _m0[];
+} cap_1;
+
+layout(set = 0, binding = 4, std430) buffer q_x
+{
+    float _m0[];
+} q_x_1;
+
+layout(set = 0, binding = 5, std430) buffer q_z
+{
+    float _m0[];
+} q_z_1;
+
+ivec2 wind_sign()
+{
+    return ivec2((params_1._m0.wind.xy.x >= 0.0) ? 1 : (-1), (params_1._m0.wind.xy.y >= 0.0) ? 1 : (-1));
+}
+
+void scan_x(uint row)
+{
+    uint m = 0u;
+    bool _251 = false;
+    float arriving = 0.0;
+    float _out = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    ivec2 _256 = wind_sign();
+    vec2 _260 = abs(params_1._m0.wind.xy);
+    float _265 = _260.x / (_260.x + _260.y);
+    float _279 = 1.0 - exp((-params_1._m0.grid.cell) / (params_1._m0._step.x * max(_260.x, 0.001000000047497451305389404296875)));
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(m < params_1._m0.grid.size.x))
+        {
+            break;
+        }
+        uint _316 = (row * params_1._m0.grid.size.x) + ((_256.x > 0) ? m : ((params_1._m0.grid.size.x - 1u) - m));
+        _out = 0.0;
+        if (_260.x > 9.9999999747524270787835121154785e-07)
+        {
+            _out = max(min(arriving + (((cap_1._m0[_316] * _260.x) - arriving) * _279), arriving + (((sediment_1._m0[_316] * params_1._m0.grid.cell) / params_1._m0._step.y) * _265)), 0.0);
+            if (params_1._m0.wind.w > 0.5)
+            {
+                _251 = m == (params_1._m0.grid.size.x - 1u);
+            }
+            else
+            {
+                _251 = false;
+            }
+            if (_251)
+            {
+                _out = 0.0;
+            }
+        }
+        q_x_1._m0[_316] = _out;
+        arriving = _out;
+        m++;
+        continue;
+    }
+}
+
+void scan_z(uint column)
+{
+    uint m = 0u;
+    bool _369 = false;
+    float arriving = 0.0;
+    float _out = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    ivec2 _374 = wind_sign();
+    vec2 _378 = abs(params_1._m0.wind.xy);
+    float _383 = _378.y / (_378.x + _378.y);
+    float _396 = 1.0 - exp((-params_1._m0.grid.cell) / (params_1._m0._step.x * max(_378.y, 0.001000000047497451305389404296875)));
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(m < params_1._m0.grid.size.y))
+        {
+            break;
+        }
+        uint _429 = (((_374.y > 0) ? m : ((params_1._m0.grid.size.y - 1u) - m)) * params_1._m0.grid.size.x) + column;
+        _out = 0.0;
+        if (_378.y > 9.9999999747524270787835121154785e-07)
+        {
+            _out = max(min(arriving + (((cap_1._m0[_429] * _378.y) - arriving) * _396), arriving + (((sediment_1._m0[_429] * params_1._m0.grid.cell) / params_1._m0._step.y) * _383)), 0.0);
+            if (params_1._m0.wind.w > 0.5)
+            {
+                _369 = m == (params_1._m0.grid.size.y - 1u);
+            }
+            else
+            {
+                _369 = false;
+            }
+            if (_369)
+            {
+                _out = 0.0;
+            }
+        }
+        q_z_1._m0[_429] = _out;
+        arriving = _out;
+        m++;
+        continue;
+    }
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x < params_1._m0.grid.size.y)
+    {
+        scan_x(gl_GlobalInvocationID.x);
+        return;
+    }
+    else
+    {
+        if (gl_GlobalInvocationID.x < (params_1._m0.grid.size.y + params_1._m0.grid.size.x))
+        {
+            scan_z(gl_GlobalInvocationID.x - params_1._m0.grid.size.y);
+            return;
+        }
+        else
+        {
+            return;
+        }
+    }
+}
+

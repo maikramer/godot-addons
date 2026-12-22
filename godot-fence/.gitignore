@@ -1,0 +1,5 @@
+.build/
+.godot/
+addons/godot_fence/bin/*.so
+*.tmp
+__pycache__/

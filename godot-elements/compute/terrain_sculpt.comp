@@ -1,0 +1,231 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct SculptParams
+{
+    GridParams grid;
+    vec4 area;
+    vec4 shape;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    SculptParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) readonly buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+float sculpt_weight(float d, float r, float hardness)
+{
+    float _1294 = 1.0 - clamp(((d / r) - hardness) / (1.0 - hardness), 0.0, 1.0);
+    return (_1294 * _1294) * (3.0 - (2.0 * _1294));
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _47 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_47.y * params_2.size.x) + _47.x;
+}
+
+float surface(ivec2 c)
+{
+    return cells_1._m0[grid_index(params_1._m0.grid, c)].x;
+}
+
+uvec3 pcg3d(uvec3 v_in)
+{
+    uvec3 v = uvec3(0u);
+    v = (v_in * uvec3(1664525u)) + uvec3(1013904223u);
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v ^= (v >> uvec3(16u));
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    return v;
+}
+
+vec3 hash33(ivec3 p)
+{
+    return vec3(pcg3d(uvec3(p & ivec3(4095))) >> uvec3(8u)) * 5.9604644775390625e-08;
+}
+
+vec3 lattice_gradient(ivec3 cell)
+{
+    return normalize(((hash33(cell) * 2.0) - vec3(1.0)) + vec3(9.9999999747524270787835121154785e-07));
+}
+
+float perlin3(vec3 p)
+{
+    ivec3 _441 = ivec3(clamp(floor(p), vec3(-2147483648.0), vec3(2147483520.0)));
+    vec3 _443 = p - floor(p);
+    vec3 _450 = ((_443 * _443) * _443) * ((_443 * ((_443 * 6.0) - vec3(15.0))) + vec3(10.0));
+    float _466 = dot(lattice_gradient(_441), _443);
+    float _468 = dot(lattice_gradient(_441 + ivec3(1, 0, 0)), _443 - vec3(1.0, 0.0, 0.0));
+    float _470 = dot(lattice_gradient(_441 + ivec3(0, 1, 0)), _443 - vec3(0.0, 1.0, 0.0));
+    float _472 = dot(lattice_gradient(_441 + ivec3(1, 1, 0)), _443 - vec3(1.0, 1.0, 0.0));
+    float _474 = dot(lattice_gradient(_441 + ivec3(0, 0, 1)), _443 - vec3(0.0, 0.0, 1.0));
+    float _476 = dot(lattice_gradient(_441 + ivec3(1, 0, 1)), _443 - vec3(1.0, 0.0, 1.0));
+    float _478 = dot(lattice_gradient(_441 + ivec3(0, 1, 1)), _443 - vec3(0.0, 1.0, 1.0));
+    return (((((((_466 + (_450.x * (_468 - _466))) + (_450.y * (_470 - _466))) + (_450.z * (_474 - _466))) + ((_450.x * _450.y) * (((_466 - _468) - _470) + _472))) + ((_450.y * _450.z) * (((_466 - _470) - _474) + _478))) + ((_450.z * _450.x) * (((_466 - _468) - _474) + _476))) + (((_450.x * _450.y) * _450.z) * ((((((((-_466) + _468) + _470) - _472) + _474) - _476) - _478) + dot(lattice_gradient(_441 + ivec3(1)), _443 - vec3(1.0))))) * 1.1547000408172607421875;
+}
+
+void main()
+{
+    int j = -1;
+    float delta = 0.0;
+    bool _1346 = false;
+    float sum = 0.0;
+    bool _1337 = false;
+    bool _1340 = false;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _1337 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _1337 = true;
+    }
+    if (_1337)
+    {
+        return;
+    }
+    ivec2 _1366 = ivec2(gl_GlobalInvocationID.xy);
+    vec2 _1377 = params_1._m0.grid.origin + ((vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) * params_1._m0.grid.cell);
+    float _1383 = length(_1377 - params_1._m0.area.xy);
+    if (_1383 >= params_1._m0.area.z)
+    {
+        return;
+    }
+    float _1393 = sculpt_weight(_1383, params_1._m0.area.z, params_1._m0.area.w);
+    uint _1398 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    uint _1404 = uint(clamp(params_1._m0.shape.x + 0.5, 0.0, 4294967040.0));
+    if (_1404 == 0u)
+    {
+        delta = params_1._m0.shape.y * _1393;
+    }
+    else
+    {
+        if (_1404 == 1u)
+        {
+            delta = (-params_1._m0.shape.y) * _1393;
+        }
+        else
+        {
+            if (!(_1404 == 2u))
+            {
+                _1340 = _1404 == 3u;
+            }
+            else
+            {
+                _1340 = true;
+            }
+            if (_1340)
+            {
+                float _1428 = surface(_1366);
+                if (_1404 == 2u)
+                {
+                    for (;;)
+                    {
+                        if (all(equal(uvec2(0u), loop_bound)))
+                        {
+                            break;
+                        }
+                        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+                        if (!(j <= 1))
+                        {
+                            break;
+                        }
+                        int i = -1;
+                        for (;;)
+                        {
+                            if (all(equal(uvec2(0u), loop_bound_1)))
+                            {
+                                break;
+                            }
+                            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+                            if (!(i <= 1))
+                            {
+                                break;
+                            }
+                            if (!(i != 0))
+                            {
+                                _1346 = j != 0;
+                            }
+                            else
+                            {
+                                _1346 = true;
+                            }
+                            if (_1346)
+                            {
+                                sum += surface(_1366 + ivec2(i, j));
+                            }
+                            i++;
+                            continue;
+                        }
+                        j++;
+                        continue;
+                    }
+                    delta = (params_1._m0.shape.y * _1393) * ((sum / 8.0) - _1428);
+                }
+                else
+                {
+                    delta = (params_1._m0.shape.y * _1393) * (params_1._m0.shape.z - _1428);
+                }
+            }
+            else
+            {
+                vec3 _1513 = vec3(_1377 / vec2(params_1._m0.shape.z), params_1._m0.shape.w);
+                delta = (params_1._m0.shape.y * _1393) * (((perlin3(_1513) + (0.5 * perlin3((_1513 * 2.0) + vec3(5.19999980926513671875, 1.2999999523162841796875, 0.0)))) + (0.25 * perlin3((_1513 * 4.0) + vec3(9.69999980926513671875, 8.30000019073486328125, 0.0)))) / 1.75);
+            }
+        }
+    }
+    bedrock_1._m0[_1398] += delta;
+}
+

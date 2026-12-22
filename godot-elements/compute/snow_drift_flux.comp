@@ -1,0 +1,197 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer snow
+{
+    vec4 _m0[];
+} snow_1;
+
+layout(set = 0, binding = 2, std430) buffer drift
+{
+    vec4 _m0[];
+} drift_1;
+
+layout(set = 0, binding = 5, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+uint clamped_index(ivec2 c)
+{
+    return cell_index(min(max(c, ivec2(0)), (ivec2(params_1._m0.grid.size) - ivec2(1))));
+}
+
+float surface_near(ivec2 c, vec2 offset_cells)
+{
+    return cells_1._m0[clamped_index(c + ivec2(clamp(roundEven(offset_cells), vec2(-2147483648.0), vec2(2147483520.0))))].x;
+}
+
+float surface_wind(ivec2 c, float z)
+{
+    int i = 0;
+    int i_1 = 1;
+    float ring = 0.0;
+    float beta = -1.5;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    float _282 = 50.0 / params_1._m0.grid.cell;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < 8))
+        {
+            break;
+        }
+        float _310 = 0.785398185253143310546875 * float(i);
+        ring += surface_near(c, vec2(cos(_310), sin(_310)) * _282);
+        i++;
+        continue;
+    }
+    int _330 = min(max(int(clamp(floor(10.0 / params_1._m0.grid.cell), -2147483648.0, 2147483520.0)), 1), 8);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound_1)))
+        {
+            break;
+        }
+        loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+        if (!(i_1 <= _330))
+        {
+            break;
+        }
+        float _354 = float(i_1);
+        beta = max(beta, atan((surface_near(c, (-params_1._m0.wind.xy) * _354) - z) / (_354 * params_1._m0.grid.cell)));
+        i_1++;
+        continue;
+    }
+    return (params_1._m0.terrain.z * clamp(1.0 + (0.004999999888241291046142578125 * (z - (ring * 0.125))), 0.5, 2.0)) * clamp((0.261799395084381103515625 - beta) / 0.08726646006107330322265625, 0.0, 1.0);
+}
+
+bool in_grid(ivec2 c)
+{
+    bool _177 = false;
+    bool _179 = false;
+    bool _181 = false;
+    ivec2 _188 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _177 = c.y >= 0;
+    }
+    else
+    {
+        _177 = false;
+    }
+    if (_177)
+    {
+        _179 = c.x < _188.x;
+    }
+    else
+    {
+        _179 = false;
+    }
+    if (_179)
+    {
+        _181 = c.y < _188.y;
+    }
+    else
+    {
+        _181 = false;
+    }
+    return _181;
+}
+
+void main()
+{
+    bool _447 = false;
+    vec4 _out = vec4(0.0);
+    vec2 o = vec2(0.0);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _447 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _447 = true;
+    }
+    if (_447)
+    {
+        return;
+    }
+    ivec2 _469 = ivec2(gl_GlobalInvocationID.xy);
+    uint _474 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    if (snow_1._m0[_474].y > 0.0)
+    {
+        float _487 = max(surface_wind(_469, cells_1._m0[_474].x) - params_1._m0.shed.z, 0.0);
+        if (_487 > 0.0)
+        {
+            ivec2 _500 = mix(ivec2(-1), ivec2(1), greaterThanEqual(params_1._m0.wind.xy, vec2(0.0)));
+            o = abs(params_1._m0.wind.xy) * ((((params_1._m0.shed.w * _487) * _487) * _487) * (params_1._m0.sim.x / params_1._m0.grid.cell));
+            if (!in_grid(_469 + ivec2(_500.x, 0)))
+            {
+                o.x = 0.0;
+            }
+            if (!in_grid(_469 + ivec2(0, _500.y)))
+            {
+                o.y = 0.0;
+            }
+            float _529 = o.x + o.y;
+            if (_529 > snow_1._m0[_474].y)
+            {
+                o *= (snow_1._m0[_474].y / _529);
+            }
+            _out = vec4(o, o * (snow_1._m0[_474].x / snow_1._m0[_474].y));
+        }
+    }
+    drift_1._m0[_474] = _out;
+}
+

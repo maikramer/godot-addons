@@ -1,0 +1,216 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) buffer water
+{
+    float _m0[];
+} water_1;
+
+layout(set = 0, binding = 4, std430) buffer source_map
+{
+    vec2 _m0[];
+} source_map_1;
+
+layout(set = 0, binding = 5, std430) buffer flux
+{
+    vec4 _m0[];
+} flux_1;
+
+layout(set = 0, binding = 6, std430) buffer velocity
+{
+    vec2 _m0[];
+} velocity_1;
+
+layout(set = 0, binding = 7, std430) buffer suspended
+{
+    float _m0[];
+} suspended_1;
+
+layout(set = 0, binding = 8, std430) buffer transport
+{
+    vec2 _m0[];
+} transport_1;
+
+float surface_at(uint k)
+{
+    return bedrock_1._m0[k] + sediment_1._m0[k];
+}
+
+float snow_fraction_at(float t_c, float possible)
+{
+    return clamp((2.0 - t_c) / 3.0, 0.0, 1.0) * possible;
+}
+
+float depth_after_sources(uint k, float surface)
+{
+    float rain = 0.0;
+    float liquid = 1.0;
+    if (params_1._m0.weather.x > 0.0)
+    {
+        if (params_1._m0.misc.z < 0.5)
+        {
+            liquid = 1.0 - snow_fraction_at(params_1._m0.weather.w + (params_1._m0.misc.x * (surface + params_1._m0.weather.z)), params_1._m0.misc.w);
+        }
+        rain = (params_1._m0.weather.x * source_map_1._m0[k].y) * liquid;
+    }
+    return max(0.0, ((water_1._m0[k] + (params_1._m0.sim.x * source_map_1._m0[k].x)) + rain) - params_1._m0.weather.y);
+}
+
+bool in_grid(ivec2 c)
+{
+    bool _161 = false;
+    bool _163 = false;
+    bool _165 = false;
+    ivec2 _172 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _161 = c.y >= 0;
+    }
+    else
+    {
+        _161 = false;
+    }
+    if (_161)
+    {
+        _163 = c.x < _172.x;
+    }
+    else
+    {
+        _163 = false;
+    }
+    if (_163)
+    {
+        _165 = c.y < _172.y;
+    }
+    else
+    {
+        _165 = false;
+    }
+    return _165;
+}
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+float pipe_flux(ivec2 c, ivec2 dir, float s_i, float d1_i, float speed_i, float f_old)
+{
+    float s_j = 0.0;
+    float d1_j = 0.0;
+    float speed_j = 0.0;
+    ivec2 _306 = c + dir;
+    s_j = s_i;
+    speed_j = speed_i;
+    if (in_grid(_306))
+    {
+        uint _311 = cell_index(_306);
+        s_j = surface_at(_311);
+        d1_j = depth_after_sources(_311, s_j);
+        speed_j = length(velocity_1._m0[_311]);
+    }
+    else
+    {
+        if (params_1._m0.flags.x == 1u)
+        {
+            return 0.0;
+        }
+    }
+    float _324 = s_i + d1_i;
+    float _327 = s_j + d1_j;
+    float _335 = min(max(max(_324, _327) - max(s_i, s_j), 0.0), params_1._m0.sim.z);
+    if (_335 <= 0.0)
+    {
+        return 0.0;
+    }
+    return max(0.0, (f_old + (((params_1._m0.sim.x * 9.81000041961669921875) * _335) * (_324 - _327))) / (1.0 + (((((params_1._m0.sim.x * 9.81000041961669921875) * params_1._m0.sim.y) * params_1._m0.sim.y) * (0.5 * (speed_i + speed_j))) / pow(max(_335, params_1._m0.sim.w), 1.33333337306976318359375))));
+}
+
+void main()
+{
+    bool _444 = false;
+    vec4 f = vec4(0.0);
+    float ratio = 0.0;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _444 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _444 = true;
+    }
+    if (_444)
+    {
+        return;
+    }
+    ivec2 _467 = ivec2(gl_GlobalInvocationID.xy);
+    uint _472 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    float _477 = surface_at(_472);
+    float _478 = depth_after_sources(_472, _477);
+    float _481 = length(velocity_1._m0[_472]);
+    f = vec4(pipe_flux(_467, ivec2(-1, 0), _477, _478, _481, flux_1._m0[_472].x), pipe_flux(_467, ivec2(1, 0), _477, _478, _481, flux_1._m0[_472].y), pipe_flux(_467, ivec2(0, -1), _477, _478, _481, flux_1._m0[_472].z), pipe_flux(_467, ivec2(0, 1), _477, _478, _481, flux_1._m0[_472].w));
+    float _504 = ((f.x + f.y) + f.z) + f.w;
+    if (_504 > 0.0)
+    {
+        f *= min(1.0, ((_478 * params_1._m0.grid.cell) * params_1._m0.grid.cell) / (params_1._m0.sim.x * _504));
+    }
+    flux_1._m0[_472] = f;
+    ivec2 _519 = max((_467 - ivec2(1)), ivec2(0));
+    ivec2 _522 = min((_467 + ivec2(1)), (ivec2(params_1._m0.grid.size) - ivec2(1)));
+    float _539 = (surface_at(cell_index(ivec2(_522.x, _467.y))) - surface_at(cell_index(ivec2(_519.x, _467.y)))) / (float(_522.x - _519.x) * params_1._m0.grid.cell);
+    float _556 = (surface_at(cell_index(ivec2(_467.x, _522.y))) - surface_at(cell_index(ivec2(_467.x, _519.y)))) / (float(_522.y - _519.y) * params_1._m0.grid.cell);
+    float _560 = sqrt((_539 * _539) + (_556 * _556));
+    if (_478 >= params_1._m0.sim.w)
+    {
+        ratio = suspended_1._m0[_472] / _478;
+    }
+    transport_1._m0[_472] = vec2(_560 / sqrt(1.0 + (_560 * _560)), ratio);
+}
+

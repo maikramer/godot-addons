@@ -1,0 +1,126 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct AeolianParams
+{
+    GridParams grid;
+    vec4 wind;
+    vec4 law;
+    vec4 _step;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    AeolianParams _m0;
+} params_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 4, std430) buffer q_x
+{
+    float _m0[];
+} q_x_1;
+
+layout(set = 0, binding = 5, std430) buffer q_z
+{
+    float _m0[];
+} q_z_1;
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+ivec2 wind_sign()
+{
+    return ivec2((params_1._m0.wind.xy.x >= 0.0) ? 1 : (-1), (params_1._m0.wind.xy.y >= 0.0) ? 1 : (-1));
+}
+
+bool in_grid(ivec2 c)
+{
+    bool _166 = false;
+    bool _168 = false;
+    bool _170 = false;
+    ivec2 _177 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _166 = c.y >= 0;
+    }
+    else
+    {
+        _166 = false;
+    }
+    if (_166)
+    {
+        _168 = c.x < _177.x;
+    }
+    else
+    {
+        _168 = false;
+    }
+    if (_168)
+    {
+        _170 = c.y < _177.y;
+    }
+    else
+    {
+        _170 = false;
+    }
+    return _170;
+}
+
+void main()
+{
+    bool _244 = false;
+    float arriving = 0.0;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _244 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _244 = true;
+    }
+    if (_244)
+    {
+        return;
+    }
+    ivec2 _265 = ivec2(gl_GlobalInvocationID.xy);
+    uint _266 = cell_index(_265);
+    ivec2 _267 = wind_sign();
+    ivec2 _270 = _265 - ivec2(_267.x, 0);
+    ivec2 _273 = _265 - ivec2(0, _267.y);
+    if (in_grid(_270))
+    {
+        arriving += q_x_1._m0[cell_index(_270)];
+    }
+    if (in_grid(_273))
+    {
+        arriving += q_z_1._m0[cell_index(_273)];
+    }
+    sediment_1._m0[_266] = max(sediment_1._m0[_266] + ((params_1._m0._step.y / params_1._m0.grid.cell) * (arriving - (q_x_1._m0[_266] + q_z_1._m0[_266]))), 0.0);
+}
+

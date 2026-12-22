@@ -1,0 +1,114 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct HeightmapParams
+{
+    uvec4 size;
+    vec4 range;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HeightmapParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3) uniform texture2D source;
+
+int tap_count(float ratio)
+{
+    if (ratio <= 1.0)
+    {
+        return 2;
+    }
+    return int(clamp(min(ceil(ratio), 4.0), -2147483648.0, 2147483520.0));
+}
+
+vec2 axis_tap(uint d, float ratio, int k)
+{
+    if (ratio <= 1.0)
+    {
+        float _76 = ((float(d) + 0.5) * ratio) - 0.5;
+        float _77 = floor(_76);
+        float _78 = _76 - _77;
+        return vec2(_77 + float(k), (k == 1) ? _78 : (1.0 - _78));
+    }
+    float _86 = float(tap_count(ratio));
+    return vec2(floor((float(d) * ratio) + (((float(k) + 0.5) / _86) * ratio)), 1.0 / _86);
+}
+
+float value_at(ivec2 texel)
+{
+    return texelFetch(source, min(max(texel, ivec2(0)), (ivec2(uvec2(textureSize(source, int(0u)))) - ivec2(1))), 0).x;
+}
+
+void main()
+{
+    float sum = 0.0;
+    bool _111 = false;
+    int j = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.size.x))
+    {
+        _111 = gl_GlobalInvocationID.y >= params_1._m0.size.y;
+    }
+    else
+    {
+        _111 = true;
+    }
+    if (_111)
+    {
+        return;
+    }
+    vec2 _145 = vec2(uvec2(textureSize(source, int(0u)))) / vec2(params_1._m0.size.xy);
+    int _147 = tap_count(_145.x);
+    int _149 = tap_count(_145.y);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j < _149))
+        {
+            break;
+        }
+        vec2 _179 = axis_tap(gl_GlobalInvocationID.y, _145.y, j);
+        int i = 0;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i < _147))
+            {
+                break;
+            }
+            vec2 _204 = axis_tap(gl_GlobalInvocationID.x, _145.x, i);
+            sum += ((_204.y * _179.y) * value_at(ivec2(int(clamp(_204.x, -2147483648.0, 2147483520.0)), int(clamp(_179.x, -2147483648.0, 2147483520.0)))));
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    uint _228 = (gl_GlobalInvocationID.y * params_1._m0.size.x) + gl_GlobalInvocationID.x;
+    bedrock_1._m0[_228] = mix(params_1._m0.range.x, params_1._m0.range.y, sum);
+    sediment_1._m0[_228] = 0.0;
+}
+

@@ -1,0 +1,250 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct WaveParams
+{
+    TerrainParams terrain;
+    ivec4 origins[3];
+    uvec4 counts;
+    vec4 sim;
+    vec4 band;
+    vec4 kernel[21];
+};
+
+struct ContactGpu
+{
+    vec4 centre;
+    vec4 m0;
+    vec4 m1;
+};
+
+const ivec2 _2635[4] = ivec2[](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    WaveParams _m0;
+} params_1;
+
+layout(set = 0, binding = 2, std430) buffer state_out
+{
+    float _m0[];
+} state_out_1;
+
+layout(set = 0, binding = 3, std430) buffer head
+{
+    uint _m0[];
+} head_1;
+
+layout(set = 0, binding = 8, std430) buffer force
+{
+    float _m0[];
+} force_1;
+
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image2DArray field;
+
+int size()
+{
+    return int(params_1._m0.counts.x);
+}
+
+ivec2 origin(uint c)
+{
+    return params_1._m0.origins[c].xy;
+}
+
+ivec2 slot(ivec2 w)
+{
+    return w & ivec2(size() - 1);
+}
+
+uint index(uint layer, ivec2 w)
+{
+    int _2486 = size();
+    ivec2 _2487 = slot(w);
+    return (layer * uint(_2486 * _2486)) + uint((_2487.y * _2486) + _2487.x);
+}
+
+bool in_window(ivec2 w, ivec2 o)
+{
+    bool _2455 = false;
+    if (all(greaterThanEqual(w, o)))
+    {
+        _2455 = all(lessThan(w, (o + ivec2(size()))));
+    }
+    else
+    {
+        _2455 = false;
+    }
+    return _2455;
+}
+
+float texel_m(uint c)
+{
+    return params_1._m0.sim.x * pow(4.0, float(c));
+}
+
+void main()
+{
+    float eh[4] = float[](0.0, 0.0, 0.0, 0.0);
+    int i = 0;
+    bool _2637 = false;
+    float ef[4] = float[](0.0, 0.0, 0.0, 0.0);
+    uvec2 loop_bound = uvec2(4294967295u);
+    if (!any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(uint(size())))))
+    {
+        _2637 = gl_GlobalInvocationID.z >= 3u;
+    }
+    else
+    {
+        _2637 = true;
+    }
+    if (_2637)
+    {
+        return;
+    }
+    ivec2 _2661 = origin(gl_GlobalInvocationID.z);
+    ivec2 _2664 = _2661 + ivec2(gl_GlobalInvocationID.xy);
+    atomicExchange(head_1._m0[index(gl_GlobalInvocationID.z, _2664)], 0u);
+    if (gl_GlobalInvocationID.z > 0u)
+    {
+        atomicExchange(head_1._m0[index((3u + gl_GlobalInvocationID.z) - 1u, _2664)], 0u);
+    }
+    if (force_1._m0[index((4u * gl_GlobalInvocationID.z) + 1u, _2664)] < 0.0030000000260770320892333984375)
+    {
+        imageStore(field, ivec3(slot(_2664), int(gl_GlobalInvocationID.z)), vec4(0.0));
+        return;
+    }
+    uint _2688 = index((3u * gl_GlobalInvocationID.z) + 0u, _2664);
+    uint _2693 = index((3u * gl_GlobalInvocationID.z) + 2u, _2664);
+    eh = float[](state_out_1._m0[_2688], state_out_1._m0[_2688], state_out_1._m0[_2688], state_out_1._m0[_2688]);
+    ef = float[](state_out_1._m0[_2693], state_out_1._m0[_2693], state_out_1._m0[_2693], state_out_1._m0[_2693]);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < 4))
+        {
+            break;
+        }
+        ivec2 _2725 = _2664 + _2635[i];
+        if (in_window(_2725, _2661))
+        {
+            eh[i] = state_out_1._m0[index((3u * gl_GlobalInvocationID.z) + 0u, _2725)];
+            ef[i] = state_out_1._m0[index((3u * gl_GlobalInvocationID.z) + 2u, _2725)];
+        }
+        i++;
+        continue;
+    }
+    imageStore(field, ivec3(slot(_2664), int(gl_GlobalInvocationID.z)), vec4(state_out_1._m0[_2688], vec2(eh[0u] - eh[1u], eh[2u] - eh[3u]) / vec2(2.0 * texel_m(gl_GlobalInvocationID.z)), (0.5 * state_out_1._m0[_2693]) + (0.125 * (((ef[0u] + ef[1u]) + ef[2u]) + ef[3u]))));
+}
+

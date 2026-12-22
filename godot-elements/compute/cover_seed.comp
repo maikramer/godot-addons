@@ -1,0 +1,90 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer snow
+{
+    vec4 _m0[];
+} snow_1;
+
+layout(set = 0, binding = 3, std430) buffer wetness
+{
+    float _m0[];
+} wetness_1;
+
+layout(set = 0, binding = 4, std430) buffer shelter
+{
+    vec2 _m0[];
+} shelter_1;
+
+layout(set = 0, binding = 5, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+float slope_tangent(float _packed)
+{
+    return length(unpackHalf2x16(floatBitsToUint(_packed)));
+}
+
+void main()
+{
+    bool _460 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _460 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _460 = true;
+    }
+    if (_460)
+    {
+        return;
+    }
+    uint _482 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    float _495 = (1.0 - smoothstep(params_1._m0.shed.x, params_1._m0.shed.y, atan(slope_tangent(cells_1._m0[_482].w)))) * shelter_1._m0[_482].y;
+    snow_1._m0[_482] = vec4(params_1._m0.seed.x * _495, params_1._m0.seed.y * _495, 0.0, 0.0);
+    wetness_1._m0[_482] = params_1._m0.seed.z * shelter_1._m0[_482].x;
+}
+

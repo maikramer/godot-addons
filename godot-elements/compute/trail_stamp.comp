@@ -1,0 +1,415 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct TrailParams
+{
+    TerrainParams terrain;
+    ivec2 origin;
+    ivec2 prev_origin;
+    uvec4 counts;
+    vec4 sim;
+    vec4 ground;
+    uvec4 mode;
+    vec4 press;
+};
+
+struct ImprintGpu
+{
+    vec4 segment;
+    vec4 shape;
+    vec4 load;
+    vec4 tile;
+};
+
+struct Ground
+{
+    float snow_m;
+    float snow_density;
+    float sediment_m;
+    float slope_deg;
+    float wetness;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TrailParams _m0;
+} params_1;
+
+layout(set = 0, binding = 3, std430) buffer stamp
+{
+    uint _m0[];
+} stamp_1;
+
+layout(set = 0, binding = 4, std430) readonly buffer imprints
+{
+    ImprintGpu _m0[];
+} imprints_1;
+
+layout(set = 0, binding = 5, std430) readonly buffer terrain_cells
+{
+    vec4 _m0[];
+} terrain_cells_1;
+
+layout(set = 0, binding = 6, std430) readonly buffer cover_cells
+{
+    vec4 _m0[];
+} cover_cells_1;
+
+int size()
+{
+    return int(params_1._m0.counts.x);
+}
+
+bool in_window(ivec2 w, ivec2 origin)
+{
+    bool _2478 = false;
+    ivec2 _2481 = w - origin;
+    if (all(greaterThanEqual(_2481, ivec2(0))))
+    {
+        _2478 = all(lessThan(_2481, ivec2(size())));
+    }
+    else
+    {
+        _2478 = false;
+    }
+    return _2478;
+}
+
+bool game_ground()
+{
+    return params_1._m0.mode.x != 0u;
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _174 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_174.y * params_2.size.x) + _174.x;
+}
+
+GridTaps grid_taps(GridParams params_2, vec2 p)
+{
+    GridTaps t = GridTaps(0u, 0u, 0u, 0u, vec2(0.0), false);
+    bool _195 = false;
+    vec2 _204 = ((p - params_2.origin) / vec2(params_2.cell)) - vec2(0.5);
+    ivec2 _211 = ivec2(clamp(floor(_204), vec2(-2147483648.0), vec2(2147483520.0)));
+    t.i00 = grid_index(params_2, _211);
+    t.i10 = grid_index(params_2, _211 + ivec2(1, 0));
+    t.i01 = grid_index(params_2, _211 + ivec2(0, 1));
+    t.i11 = grid_index(params_2, _211 + ivec2(1));
+    t.w = _204 - floor(_204);
+    vec2 _236 = p - params_2.origin;
+    if (all(greaterThanEqual(_236, vec2(0.0))))
+    {
+        _195 = all(lessThanEqual(_236, vec2(params_2.size) * params_2.cell));
+    }
+    else
+    {
+        _195 = false;
+    }
+    t.inside = _195;
+    return t;
+}
+
+float surface_y(vec2 xz)
+{
+    if (game_ground())
+    {
+        return 0.0;
+    }
+    GridTaps _2676 = grid_taps(params_1._m0.terrain.grid, xz);
+    return (params_1._m0.terrain.misc.x + mix(mix(terrain_cells_1._m0[_2676.i00].x, terrain_cells_1._m0[_2676.i10].x, _2676.w.x), mix(terrain_cells_1._m0[_2676.i01].x, terrain_cells_1._m0[_2676.i11].x, _2676.w.x), _2676.w.y)) + max(mix(mix(cover_cells_1._m0[_2676.i00].x, cover_cells_1._m0[_2676.i10].x, _2676.w.x), mix(cover_cells_1._m0[_2676.i01].x, cover_cells_1._m0[_2676.i11].x, _2676.w.x), _2676.w.y), 0.0);
+}
+
+float texel_m()
+{
+    return params_1._m0.sim.x;
+}
+
+vec2 centre(ivec2 w)
+{
+    return (vec2(w) + vec2(0.5)) * texel_m();
+}
+
+Ground ground_at(vec2 xz)
+{
+    Ground _flat = Ground(0.0, 0.0, 0.0, 0.0, 0.0);
+    Ground _out = Ground(0.0, 0.0, 0.0, 0.0, 0.0);
+    if (game_ground())
+    {
+        _flat.snow_m = max(params_1._m0.ground.x, 0.0);
+        _flat.snow_density = clamp(params_1._m0.ground.y, 50.0, 917.0);
+        _flat.wetness = clamp(params_1._m0.ground.z, 0.0, 1.0);
+        _flat.sediment_m = params_1._m0.ground.w;
+        _flat.slope_deg = 0.0;
+        return _flat;
+    }
+    GridTaps _2569 = grid_taps(params_1._m0.terrain.grid, xz);
+    uint _2570 = _2569.i00;
+    uint _2574 = _2569.i10;
+    uint _2577 = _2569.i01;
+    uint _2580 = _2569.i11;
+    vec4 _2605 = mix(mix(cover_cells_1._m0[_2569.i00], cover_cells_1._m0[_2569.i10], vec4(_2569.w.x)), mix(cover_cells_1._m0[_2569.i01], cover_cells_1._m0[_2569.i11], vec4(_2569.w.x)), vec4(_2569.w.y));
+    _out.snow_m = max(_2605.x, 0.0);
+    _out.snow_density = clamp((1000.0 * _2605.z) / max(_2605.x, 9.9999997473787516355514526367188e-05), 50.0, 917.0);
+    _out.sediment_m = mix(mix(terrain_cells_1._m0[_2570].y, terrain_cells_1._m0[_2574].y, _2569.w.x), mix(terrain_cells_1._m0[_2577].y, terrain_cells_1._m0[_2580].y, _2569.w.x), _2569.w.y);
+    _out.slope_deg = degrees(atan(length(mix(mix(unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2570].w)), unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2574].w)), vec2(_2569.w.x)), mix(unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2577].w)), unpackHalf2x16(floatBitsToUint(terrain_cells_1._m0[_2580].w)), vec2(_2569.w.x)), vec2(_2569.w.y)))));
+    _out.wetness = clamp(_2605.y, 0.0, 1.0);
+    return _out;
+}
+
+ivec2 naga_mod(ivec2 lhs, ivec2 rhs)
+{
+    bvec2 _2418 = equal(rhs, ivec2(0));
+    bvec2 _2421 = equal(lhs, ivec2(int(0x80000000)));
+    bvec2 _2422 = equal(rhs, ivec2(-1));
+    bvec2 _2423 = bvec2(_2421.x && _2422.x, _2421.y && _2422.y);
+    ivec2 _2425 = mix(rhs, ivec2(1), bvec2(_2418.x || _2423.x, _2418.y || _2423.y));
+    return lhs - ((lhs / _2425) * _2425);
+}
+
+ivec2 slot(ivec2 w)
+{
+    int _2435 = size();
+    return naga_mod(naga_mod(w, ivec2(_2435)) + ivec2(_2435), ivec2(_2435));
+}
+
+uint index(ivec2 w)
+{
+    ivec2 _2448 = slot(w);
+    return uint((_2448.y * size()) + _2448.x);
+}
+
+bool is_snow(Ground g)
+{
+    return g.snow_m > 0.00999999977648258209228515625;
+}
+
+float bekker(vec3 k, float p_kpa, float b)
+{
+    return pow(max(p_kpa, 0.0) / ((k.y / max(b, 0.001000000047497451305389404296875)) + k.z), 1.0 / k.x);
+}
+
+float rock(Ground g)
+{
+    return smoothstep(35.0, 45.0, g.slope_deg);
+}
+
+float sand(Ground g)
+{
+    return (smoothstep(0.300000011920928955078125, 0.699999988079071044921875, g.sediment_m) * (1.0 - smoothstep(26.0, 30.0, g.slope_deg))) * (1.0 - rock(g));
+}
+
+float sinkage(Ground g, float p, float b)
+{
+    if (is_snow(g))
+    {
+        return min(min(bekker(vec3(1.60000002384185791015625, 4.36999988555908203125, 196.720001220703125), p, b), max(g.snow_m * (1.0 - (g.snow_density / 500.0)), 0.0)), 0.300000011920928955078125);
+    }
+    float _2785 = sand(g);
+    return ((_2785 * min(bekker(vec3(1.10000002384185791015625, 0.9900000095367431640625, 1528.4300537109375), p, b), 0.300000011920928955078125)) + ((1.0 - _2785) * exp(mix(log(max(min(bekker(vec3(0.699999988079071044921875, 5.269999980926513671875, 1515.0400390625), p, b), 0.300000011920928955078125), 9.9999999747524270787835121154785e-07)), log(max(min(bekker(vec3(0.5, 0.769999980926513671875, 51.909999847412109375), p, b), 0.300000011920928955078125), 9.9999999747524270787835121154785e-07)), g.wetness)))) * (1.0 - rock(g));
+}
+
+float rim_share(Ground g)
+{
+    if (is_snow(g))
+    {
+        return 0.100000001490116119384765625;
+    }
+    float _2802 = sand(g);
+    return (_2802 * 1.0) + ((1.0 - _2802) * 0.699999988079071044921875);
+}
+
+void main()
+{
+    bool _2857 = false;
+    bool _2859 = false;
+    bool _2861 = false;
+    if (!(gl_GlobalInvocationID.z >= params_1._m0.counts.y))
+    {
+        _2857 = any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(params_1._m0.counts.w)));
+    }
+    else
+    {
+        _2857 = true;
+    }
+    if (_2857)
+    {
+        return;
+    }
+    ImprintGpu _2884 = imprints_1._m0[gl_GlobalInvocationID.z];
+    ivec2 _2891 = ivec2(clamp(_2884.tile.yz, vec2(-2147483648.0), vec2(2147483520.0))) + ivec2(gl_GlobalInvocationID.xy);
+    if (!in_window(_2891, params_1._m0.origin))
+    {
+        return;
+    }
+    if (_2884.load.x > (surface_y(_2884.segment.zw) + 0.100000001490116119384765625))
+    {
+        return;
+    }
+    vec2 _2907 = centre(_2891);
+    mat2 _2923 = mat2(vec2(_2884.shape.z / _2884.shape.x, (-_2884.shape.w) / _2884.shape.y), vec2(_2884.shape.w / _2884.shape.x, _2884.shape.z / _2884.shape.y));
+    vec2 _2924 = _2923 * _2907;
+    vec2 _2927 = _2923 * _2884.segment.xy;
+    vec2 _2931 = (_2923 * _2884.segment.zw) - _2927;
+    float _2939 = (dot(_2931, _2931) < 9.9999999600419720025001879548654e-13) ? 0.0 : clamp(dot(_2924 - _2927, _2931) / dot(_2931, _2931), 0.0, 1.0);
+    vec2 _2942 = _2924 - (_2927 + (_2931 * _2939));
+    float _2943 = length(_2942);
+    Ground _2944 = ground_at(_2907);
+    uint _2945 = index(_2891);
+    float _2950 = sinkage(_2944, _2884.load.y, _2884.load.z);
+    if (_2950 < params_1._m0.press.x)
+    {
+        _2859 = !is_snow(_2944);
+    }
+    else
+    {
+        _2859 = false;
+    }
+    if (_2859)
+    {
+        return;
+    }
+    if (_2943 <= 1.0)
+    {
+        float _2976 = _2950 * (1.0 - smoothstep(1.0 - (min(2.5 * texel_m(), 0.5 * min(_2884.shape.x, _2884.shape.y)) / min(_2884.shape.x, _2884.shape.y)), 1.0, _2943));
+        if (_2976 > 0.0)
+        {
+            uint _2983 = atomicMax(stamp_1._m0[2u * _2945], floatBitsToUint(_2976));
+        }
+        return;
+    }
+    vec2 _2986 = _2942 / vec2(_2943);
+    float _2991 = (_2943 - 1.0) * length(_2986 * vec2(_2884.shape.x, _2884.shape.y));
+    float _2994 = max(_2884.tile.x, _2950);
+    if (_2991 > _2994)
+    {
+        return;
+    }
+    vec2 _2999 = _2986 * vec2(_2884.shape.y, _2884.shape.x);
+    if (_2939 > 0.0)
+    {
+        _2861 = _2939 < 1.0;
+    }
+    else
+    {
+        _2861 = false;
+    }
+    float _3025 = min(((rim_share(_2944) * _2950) * _2884.load.w) * (((1.57079637050628662109375 / _2994) * sin((3.1415927410125732421875 * _2991) / _2994)) / (1.0 + ((_2861 ? 0.0 : ((_2884.shape.x * _2884.shape.y) / pow(dot(_2999, _2999), 1.5))) * _2991))), 0.100000001490116119384765625);
+    if (_3025 > 0.0)
+    {
+        uint _3033 = atomicMax(stamp_1._m0[(2u * _2945) + 1u], floatBitsToUint(_3025));
+        return;
+    }
+    else
+    {
+        return;
+    }
+}
+

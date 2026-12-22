@@ -1,0 +1,16 @@
+config_version=5
+
+[application]
+config/name="Godot Puppet"
+run/main_scene="res://sandbox.tscn"
+config/features=PackedStringArray("4.8")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+
+[physics]
+3d/physics_engine="Jolt Physics"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"

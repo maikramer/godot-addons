@@ -1,0 +1,18 @@
+config_version=5
+
+[application]
+config/name="Godot Flora"
+run/main_scene="res://demo/grove.tscn"
+config/features=PackedStringArray("4.8", "Forward Plus")
+run/max_fps=90
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=800
+window/stretch/mode="canvas_items"
+
+[rendering]
+anti_aliasing/quality/msaa_3d=1
+
+[editor_plugins]
+enabled=PackedStringArray("res://addons/godot_flora/plugin.cfg")

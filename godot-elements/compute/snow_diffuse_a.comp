@@ -1,0 +1,212 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer snow
+{
+    vec4 _m0[];
+} snow_1;
+
+layout(set = 0, binding = 2, std430) buffer drift
+{
+    vec4 _m0[];
+} drift_1;
+
+layout(set = 0, binding = 4, std430) buffer shelter
+{
+    vec2 _m0[];
+} shelter_1;
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+bool open_cell(uint k)
+{
+    return shelter_1._m0[k].y > 0.0;
+}
+
+bool in_grid(ivec2 c)
+{
+    bool _177 = false;
+    bool _179 = false;
+    bool _181 = false;
+    ivec2 _188 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _177 = c.y >= 0;
+    }
+    else
+    {
+        _177 = false;
+    }
+    if (_177)
+    {
+        _179 = c.x < _188.x;
+    }
+    else
+    {
+        _179 = false;
+    }
+    if (_179)
+    {
+        _181 = c.y < _188.y;
+    }
+    else
+    {
+        _181 = false;
+    }
+    return _181;
+}
+
+float diffuse_lambda()
+{
+    return 0.125 * min(params_1._m0.sim.x / 600.0, 1.0);
+}
+
+vec4 relax(vec4 own, vec4 n, vec4 e, vec4 s, vec4 w)
+{
+    vec4 _out = vec4(0.0);
+    float _264 = diffuse_lambda();
+    _out = own;
+    _out.x = own.x + (_264 * ((((n.x + e.x) + s.x) + w.x) - (4.0 * own.x)));
+    _out.y = own.y + (_264 * ((((n.y + e.y) + s.y) + w.y) - (4.0 * own.y)));
+    if (_out.y <= 0.0)
+    {
+        _out.x = 0.0;
+        _out.y = 0.0;
+    }
+    return _out;
+}
+
+void main()
+{
+    bool _341 = false;
+    vec4 s = vec4(0.0);
+    bool _329 = false;
+    bool _343 = false;
+    vec4 w = vec4(0.0);
+    vec4 n = vec4(0.0);
+    bool _345 = false;
+    bool _339 = false;
+    vec4 e = vec4(0.0);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _329 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _329 = true;
+    }
+    if (_329)
+    {
+        return;
+    }
+    ivec2 _364 = ivec2(gl_GlobalInvocationID.xy);
+    uint _365 = cell_index(_364);
+    vec4 _368 = snow_1._m0[_365];
+    if (!open_cell(_365))
+    {
+        drift_1._m0[_365] = _368;
+        return;
+    }
+    n = _368;
+    e = _368;
+    s = _368;
+    w = _368;
+    ivec2 _374 = _364 + ivec2(0, -1);
+    ivec2 _375 = _364 + ivec2(1, 0);
+    ivec2 _376 = _364 + ivec2(0, 1);
+    ivec2 _377 = _364 + ivec2(-1, 0);
+    if (in_grid(_374))
+    {
+        _339 = open_cell(cell_index(_374));
+    }
+    else
+    {
+        _339 = false;
+    }
+    if (_339)
+    {
+        n = snow_1._m0[cell_index(_374)];
+    }
+    if (in_grid(_375))
+    {
+        _341 = open_cell(cell_index(_375));
+    }
+    else
+    {
+        _341 = false;
+    }
+    if (_341)
+    {
+        e = snow_1._m0[cell_index(_375)];
+    }
+    if (in_grid(_376))
+    {
+        _343 = open_cell(cell_index(_376));
+    }
+    else
+    {
+        _343 = false;
+    }
+    if (_343)
+    {
+        s = snow_1._m0[cell_index(_376)];
+    }
+    if (in_grid(_377))
+    {
+        _345 = open_cell(cell_index(_377));
+    }
+    else
+    {
+        _345 = false;
+    }
+    if (_345)
+    {
+        w = snow_1._m0[cell_index(_377)];
+    }
+    drift_1._m0[_365] = relax(_368, n, e, s, w);
+}
+

@@ -1,0 +1,94 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct CoverParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 terrain;
+    vec4 snow;
+    vec4 shed;
+    vec4 wind;
+    vec4 wet;
+    vec4 air;
+    vec4 rain;
+    vec4 snow_ray;
+    uvec4 flags;
+    vec4 seed;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CoverParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer snow
+{
+    vec4 _m0[];
+} snow_1;
+
+layout(set = 0, binding = 3, std430) buffer wetness
+{
+    float _m0[];
+} wetness_1;
+
+layout(set = 0, binding = 4, std430) buffer shelter
+{
+    vec2 _m0[];
+} shelter_1;
+
+layout(set = 0, binding = 5, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+float local_temperature(CoverParams params_2, float surface)
+{
+    return params_2.sim.z + (params_2.sim.w * (surface + params_2.terrain.x));
+}
+
+float snow_fraction_at(float t_c, float possible)
+{
+    return clamp((2.0 - t_c) / 3.0, 0.0, 1.0) * possible;
+}
+
+void main()
+{
+    bool _463 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _463 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _463 = true;
+    }
+    if (_463)
+    {
+        return;
+    }
+    uint _485 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    float _489 = local_temperature(params_1._m0, cells_1._m0[_485].x);
+    wetness_1._m0[_485] = clamp(wetness_1._m0[_485] + (((params_1._m0.wet.x * (((params_1._m0.sim.y * (1.0 - snow_fraction_at(_489, params_1._m0.air.y))) * shelter_1._m0[_485].x) * (1.0 - smoothstep(0.0, 0.0500000007450580596923828125, snow_1._m0[_485].x)))) - ((params_1._m0.wet.y * (((1.0 + (params_1._m0.air.x / 5.0)) * (1.0 + (max(_489, 0.0) / 20.0))) * max(1.0 - params_1._m0.wet.z, 0.0))) * (1.0 + params_1._m0.wet.w))) * (params_1._m0.terrain.w / 3600.0)), 0.0, 1.0);
+}
+

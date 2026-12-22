@@ -1,0 +1,9 @@
+# Local links to sibling checkouts
+/VaelGo
+/Vael
+/bevy_extensions
+.build/
+.godot/
+bin/*.so
+*.tmp
+__pycache__/

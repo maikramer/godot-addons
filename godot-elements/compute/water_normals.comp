@@ -1,0 +1,160 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct NormalParams
+{
+    uvec4 level;
+    vec4 gain;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    NormalParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D out_tex;
+
+uint naga_div(uint lhs, uint rhs)
+{
+    return lhs / ((rhs == 0u) ? 1u : rhs);
+}
+
+uvec3 pcg3d(uvec3 v_in)
+{
+    uvec3 v = uvec3(0u);
+    v = (v_in * uvec3(1664525u)) + uvec3(1013904223u);
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v ^= (v >> uvec3(16u));
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    return v;
+}
+
+vec3 hash33(ivec3 p)
+{
+    return vec3(pcg3d(uvec3(p & ivec3(4095))) >> uvec3(8u)) * 5.9604644775390625e-08;
+}
+
+vec3 lattice_gradient(ivec3 cell)
+{
+    return normalize(((hash33(cell) * 2.0) - vec3(1.0)) + vec3(9.9999999747524270787835121154785e-07));
+}
+
+float perlin3_periodic(vec3 p, int period)
+{
+    ivec3 _454 = ivec3(clamp(floor(p), vec3(-2147483648.0), vec3(2147483520.0)));
+    vec3 _456 = p - floor(p);
+    vec3 _463 = ((_456 * _456) * _456) * ((_456 * ((_456 * 6.0) - vec3(15.0))) + vec3(10.0));
+    ivec3 _465 = ivec3(period - 1);
+    return mix(mix(mix(dot(lattice_gradient(_454 & _465), _456), dot(lattice_gradient((_454 + ivec3(1, 0, 0)) & _465), _456 - vec3(1.0, 0.0, 0.0)), _463.x), mix(dot(lattice_gradient((_454 + ivec3(0, 1, 0)) & _465), _456 - vec3(0.0, 1.0, 0.0)), dot(lattice_gradient((_454 + ivec3(1, 1, 0)) & _465), _456 - vec3(1.0, 1.0, 0.0)), _463.x), _463.y), mix(mix(dot(lattice_gradient((_454 + ivec3(0, 0, 1)) & _465), _456 - vec3(0.0, 0.0, 1.0)), dot(lattice_gradient((_454 + ivec3(1, 0, 1)) & _465), _456 - vec3(1.0, 0.0, 1.0)), _463.x), mix(dot(lattice_gradient((_454 + ivec3(0, 1, 1)) & _465), _456 - vec3(0.0, 1.0, 1.0)), dot(lattice_gradient((_454 + ivec3(1)) & _465), _456 - vec3(1.0)), _463.x), _463.y), _463.z) * 1.1547000408172607421875;
+}
+
+float height(ivec2 t)
+{
+    float h = 0.0;
+    float amplitude = 1.0;
+    uint o = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec2 _1224 = (vec2(ivec2(t.x & 511, t.y & 511)) + vec2(0.5)) / vec2(512.0);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(o < params_1._m0.level.z))
+        {
+            break;
+        }
+        float _1253 = 16.0 * float(1u << o);
+        h += (amplitude * perlin3_periodic(vec3(_1224 * _1253, 0.5 + float(o)), int(clamp(_1253, -2147483648.0, 2147483520.0))));
+        amplitude *= 0.5;
+        o++;
+        continue;
+    }
+    return h;
+}
+
+uint naga_mod(uint lhs, uint rhs)
+{
+    return lhs % ((rhs == 0u) ? 1u : rhs);
+}
+
+vec3 seed_offset(uint k)
+{
+    return vec3(float(naga_mod(k * 1031u, 4096u)), float(naga_mod(k * 2053u, 4096u)), float(naga_mod(k * 3079u, 4096u)));
+}
+
+float fbm3_periodic(vec3 p, int period, uint octaves)
+{
+    int n = 0;
+    float amplitude = 0.5;
+    vec3 q = vec3(0.0);
+    float sum = 0.0;
+    uint o = 0u;
+    float norm = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    q = p;
+    n = period;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(o < octaves))
+        {
+            break;
+        }
+        sum += (amplitude * perlin3_periodic(q + seed_offset(o + 1u), n));
+        norm += amplitude;
+        amplitude *= 0.5;
+        q *= 2.0;
+        n *= 2;
+        o++;
+        continue;
+    }
+    return sum / max(norm, 9.9999999747524270787835121154785e-07);
+}
+
+void main()
+{
+    bool _1291 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.level.y))
+    {
+        _1291 = gl_GlobalInvocationID.y >= params_1._m0.level.y;
+    }
+    else
+    {
+        _1291 = true;
+    }
+    if (_1291)
+    {
+        return;
+    }
+    uint _1308 = naga_div(512u, params_1._m0.level.y);
+    ivec2 _1316 = ivec2(gl_GlobalInvocationID.xy * uvec2(_1308)) + ivec2(int(naga_div(_1308, 2u)));
+    imageStore(out_tex, ivec2(gl_GlobalInvocationID.xy), vec4((normalize(vec3((-params_1._m0.gain.x) * (height(_1316 + ivec2(1, 0)) - height(_1316 - ivec2(1, 0))), (-params_1._m0.gain.x) * (height(_1316 + ivec2(0, 1)) - height(_1316 - ivec2(0, 1))), 1.0)) * 0.5) + vec3(0.5), clamp(0.5 + (0.5 * clamp(2.5 * fbm3_periodic(vec3(((vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) / vec2(float(params_1._m0.level.y))) * 4.0, 7.30000019073486328125), 4, params_1._m0.level.w), -1.0, 1.0)), 0.0, 1.0)));
+}
+

@@ -1,0 +1,262 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct Gust
+{
+    vec4 a;
+    vec4 b;
+};
+
+struct Params
+{
+    uvec4 size;
+    ivec4 origin;
+    ivec4 prev_origin;
+    vec4 wind;
+    vec4 forcing;
+    vec4 misc;
+    vec4 noise_offset;
+    TerrainParams terrain;
+    Gust gusts[16];
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    Params _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer vel_in
+{
+    vec4 _m0[];
+} vel_in_1;
+
+layout(set = 0, binding = 3, std430) buffer solid
+{
+    uint _m0[];
+} solid_1;
+
+layout(set = 0, binding = 4, std430) buffer divergence_field
+{
+    float _m0[];
+} divergence_field_1;
+
+layout(set = 0, binding = 6, std430) buffer p_out
+{
+    float _m0[];
+} p_out_1;
+
+ivec3 dims()
+{
+    return ivec3(params_1._m0.size.xyz);
+}
+
+ivec3 naga_mod(ivec3 lhs, ivec3 rhs)
+{
+    bvec3 _966 = equal(rhs, ivec3(0));
+    bvec3 _971 = equal(lhs, ivec3(int(0x80000000)));
+    bvec3 _972 = equal(rhs, ivec3(-1));
+    bvec3 _973 = bvec3(_971.x && _972.x, _971.y && _972.y, _971.z && _972.z);
+    ivec3 _976 = mix(rhs, ivec3(1), bvec3(_966.x || _973.x, _966.y || _973.y, _966.z || _973.z));
+    return lhs - ((lhs / _976) * _976);
+}
+
+uint slot(ivec3 w)
+{
+    ivec3 _2399 = dims();
+    ivec3 _2402 = naga_mod(naga_mod(w, _2399) + _2399, _2399);
+    return uint(_2402.x + (_2399.x * (_2402.y + (_2399.y * _2402.z))));
+}
+
+uint at(ivec3 g)
+{
+    return slot(params_1._m0.origin.xyz + min(max(g, ivec3(0)), (dims() - ivec3(1))));
+}
+
+bool is_solid(ivec3 g)
+{
+    return solid_1._m0[at(g)] != 0u;
+}
+
+bool inside(ivec3 g)
+{
+    bool _2433 = false;
+    if (all(greaterThanEqual(g, ivec3(0))))
+    {
+        _2433 = all(lessThan(g, dims()));
+    }
+    else
+    {
+        _2433 = false;
+    }
+    return _2433;
+}
+
+vec3 vel_nbr(ivec3 g, ivec3 o)
+{
+    ivec3 _2721 = g + o;
+    if (!inside(_2721))
+    {
+        if (o.y > 0)
+        {
+            return vec3(vel_in_1._m0[at(g)].xyz.x, -vel_in_1._m0[at(g)].xyz.y, vel_in_1._m0[at(g)].xyz.z);
+        }
+        return vel_in_1._m0[at(g)].xyz;
+    }
+    if (is_solid(_2721))
+    {
+        return vel_in_1._m0[at(g)].xyz * (vec3(1.0) - (abs(vec3(o)) * 2.0));
+    }
+    return vel_in_1._m0[at(_2721)].xyz;
+}
+
+float cell()
+{
+    return params_1._m0.misc.x;
+}
+
+void main()
+{
+    bool _2766 = false;
+    bool _2768 = false;
+    if (any(greaterThanEqual(gl_GlobalInvocationID, params_1._m0.size.xyz)))
+    {
+        return;
+    }
+    ivec3 _2778 = ivec3(gl_GlobalInvocationID);
+    ivec3 _2782 = params_1._m0.origin.xyz + _2778;
+    uint _2783 = slot(_2782);
+    if (!(params_1._m0.origin.w != 0))
+    {
+        _2766 = any(lessThan(_2782, params_1._m0.prev_origin.xyz));
+    }
+    else
+    {
+        _2766 = true;
+    }
+    if (!_2766)
+    {
+        _2768 = any(greaterThanEqual(_2782, (params_1._m0.prev_origin.xyz + dims())));
+    }
+    else
+    {
+        _2768 = true;
+    }
+    if (_2768)
+    {
+        p_out_1._m0[_2783] = 0.0;
+    }
+    if (is_solid(_2778))
+    {
+        divergence_field_1._m0[_2783] = 0.0;
+        return;
+    }
+    divergence_field_1._m0[_2783] = (((vel_nbr(_2778, ivec3(1, 0, 0)).x - vel_nbr(_2778, ivec3(-1, 0, 0)).x) + (vel_nbr(_2778, ivec3(0, 1, 0)).y - vel_nbr(_2778, ivec3(0, -1, 0)).y)) + (vel_nbr(_2778, ivec3(0, 0, 1)).z - vel_nbr(_2778, ivec3(0, 0, -1)).z)) / (2.0 * cell());
+}
+

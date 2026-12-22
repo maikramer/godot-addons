@@ -1,0 +1,183 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) buffer tflux_a
+{
+    vec4 _m0[];
+} tflux_a_1;
+
+layout(set = 0, binding = 4, std430) buffer tflux_b
+{
+    vec4 _m0[];
+} tflux_b_1;
+
+layout(set = 0, binding = 5, std430) buffer moved
+{
+    vec2 _m0[];
+} moved_1;
+
+bool in_grid(ivec2 c)
+{
+    bool _138 = false;
+    bool _140 = false;
+    bool _142 = false;
+    ivec2 _149 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _138 = c.y >= 0;
+    }
+    else
+    {
+        _138 = false;
+    }
+    if (_138)
+    {
+        _140 = c.x < _149.x;
+    }
+    else
+    {
+        _140 = false;
+    }
+    if (_140)
+    {
+        _142 = c.y < _149.y;
+    }
+    else
+    {
+        _142 = false;
+    }
+    return _142;
+}
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+vec2 excess(ivec2 c, ivec2 dir, float surface)
+{
+    float dist = 0.0;
+    bool _200 = false;
+    ivec2 _203 = c + dir;
+    if (!in_grid(_203))
+    {
+        return vec2(0.0);
+    }
+    uint _208 = cell_index(_203);
+    float _215 = surface - (bedrock_1._m0[_208] + sediment_1._m0[_208]);
+    dist = params_1._m0.grid.cell;
+    if (dir.x != 0)
+    {
+        _200 = dir.y != 0;
+    }
+    else
+    {
+        _200 = false;
+    }
+    if (_200)
+    {
+        dist *= 1.41421353816986083984375;
+    }
+    return max(vec2(_215 - (dist * params_1._m0.thermal.x), _215 - (dist * params_1._m0.thermal.y)), vec2(0.0));
+}
+
+void main()
+{
+    bool _267 = false;
+    vec4 qa = vec4(0.0);
+    vec4 qb = vec4(0.0);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _267 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _267 = true;
+    }
+    if (_267)
+    {
+        return;
+    }
+    ivec2 _289 = ivec2(gl_GlobalInvocationID.xy);
+    uint _294 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    float _299 = bedrock_1._m0[_294] + sediment_1._m0[_294];
+    vec2 _300 = excess(_289, ivec2(-1, 0), _299);
+    vec2 _301 = excess(_289, ivec2(1, 0), _299);
+    vec2 _302 = excess(_289, ivec2(0, -1), _299);
+    vec2 _303 = excess(_289, ivec2(0, 1), _299);
+    vec2 _304 = excess(_289, ivec2(-1), _299);
+    vec2 _305 = excess(_289, ivec2(1, -1), _299);
+    vec2 _306 = excess(_289, ivec2(-1, 1), _299);
+    vec2 _307 = excess(_289, ivec2(1), _299);
+    vec4 _312 = vec4(_300.x, _301.x, _302.x, _303.x);
+    vec4 _317 = vec4(_304.x, _305.x, _306.x, _307.x);
+    vec4 _322 = vec4(_300.y, _301.y, _302.y, _303.y);
+    vec4 _327 = vec4(_304.y, _305.y, _306.y, _307.y);
+    float _342 = max(max(max(_312.x, _312.y), max(_312.z, _312.w)), max(max(_317.x, _317.y), max(_317.z, _317.w)));
+    float _363 = sediment_1._m0[_294];
+    float _364 = min((0.5 * params_1._m0.thermal.z) * _342, _363);
+    float _370 = min(((0.5 * params_1._m0.thermal.z) * _342) - _364, (0.5 * params_1._m0.thermal.z) * max(max(max(_322.x, _322.y), max(_322.z, _322.w)), max(max(_327.x, _327.y), max(_327.z, _327.w))));
+    float _385 = ((((((_312.x + _312.y) + _312.z) + _312.w) + _317.x) + _317.y) + _317.z) + _317.w;
+    float _400 = ((((((_322.x + _322.y) + _322.z) + _322.w) + _327.x) + _327.y) + _327.z) + _327.w;
+    if (_385 > 0.0)
+    {
+        qa = _312 * (_364 / _385);
+        qb = _317 * (_364 / _385);
+    }
+    if (_400 > 0.0)
+    {
+        qa += (_322 * (_370 / _400));
+        qb += (_327 * (_370 / _400));
+    }
+    tflux_a_1._m0[_294] = qa;
+    tflux_b_1._m0[_294] = qb;
+    moved_1._m0[_294] = vec2(_364, _370);
+}
+

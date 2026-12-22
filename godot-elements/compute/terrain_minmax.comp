@@ -1,0 +1,140 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TerrainParams _m0;
+} params_1;
+
+layout(set = 0, binding = 4, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+layout(set = 0, binding = 6, std430) buffer leaf_bounds
+{
+    vec4 _m0[];
+} leaf_bounds_1;
+
+shared vec4 reduce_a[256];
+
+vec4 cell_bounds(ivec2 c)
+{
+    ivec2 _159 = min(max(c, ivec2(0)), (ivec2(params_1._m0.grid.size) - ivec2(1)));
+    uint _169 = (uint(_159.y) * params_1._m0.grid.size.x) + uint(_159.x);
+    return vec4(cells_1._m0[_169].xx, cells_1._m0[_169].x + cells_1._m0[_169].z, cells_1._m0[_169].z);
+}
+
+vec4 combine(vec4 a, vec4 b)
+{
+    return vec4(min(a.x, b.x), max(a.y, b.y), max(a.z, b.z), max(a.w, b.w));
+}
+
+uint naga_div(uint lhs, uint rhs)
+{
+    return lhs / ((rhs == 0u) ? 1u : rhs);
+}
+
+void main()
+{
+    int j = -1;
+    uint stride = 128u;
+    vec4 acc = vec4(0.0);
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    uvec2 loop_bound_2 = uvec2(4294967295u);
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        reduce_a = vec4[](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0));
+    }
+    barrier();
+    ivec2 _228 = ivec2((gl_WorkGroupID.xy * uvec2(32u)) + (gl_LocalInvocationID.xy * uvec2(2u)));
+    acc = cell_bounds(_228);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j <= 2))
+        {
+            break;
+        }
+        int i = -1;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i <= 2))
+            {
+                break;
+            }
+            acc = combine(acc, cell_bounds(_228 + ivec2(i, j)));
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    reduce_a[gl_LocalInvocationIndex] = acc;
+    barrier();
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound_2)))
+        {
+            break;
+        }
+        loop_bound_2 -= uvec2(uint(loop_bound_2.y == 0u), 1u);
+        if (!(stride > 0u))
+        {
+            break;
+        }
+        if (gl_LocalInvocationIndex < stride)
+        {
+            reduce_a[gl_LocalInvocationIndex] = combine(reduce_a[gl_LocalInvocationIndex], reduce_a[gl_LocalInvocationIndex + stride]);
+        }
+        barrier();
+        stride = stride >> 1u;
+        continue;
+    }
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        leaf_bounds_1._m0[(gl_WorkGroupID.y * naga_div(params_1._m0.grid.size.x, 32u)) + gl_WorkGroupID.x] = reduce_a[0u];
+        return;
+    }
+    else
+    {
+        return;
+    }
+}
+

@@ -1,0 +1,105 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CloudParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer histogram
+{
+    uint _m0[256];
+} histogram_1;
+
+layout(set = 0, binding = 2, std430) buffer threshold
+{
+    float _m0[4];
+} threshold_1;
+
+void main()
+{
+    float cumulative = 0.0;
+    float theta = 256.0;
+    int k = 255;
+    uvec2 loop_bound = uvec2(4294967295u);
+    float _2267 = params_1._m0.layer.w * 262144.0;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(k >= 0))
+        {
+            break;
+        }
+        uint _2292 = atomicAdd(histogram_1._m0[k], 0u);
+        float _2293 = float(_2292);
+        if ((cumulative + _2293) >= _2267)
+        {
+            theta = (float(k) + 1.0) - ((_2267 - cumulative) / max(_2293, 1.0));
+            break;
+        }
+        cumulative += _2293;
+        k--;
+        continue;
+    }
+    threshold_1._m0[0u] = theta;
+}
+

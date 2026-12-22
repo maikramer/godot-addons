@@ -1,0 +1,7 @@
+[configuration]
+entry_symbol = "grass_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://addons/godot_grass/bin/libgodot_grass.so"

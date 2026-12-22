@@ -1,0 +1,73 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct FlowParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    FlowParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer velocity
+{
+    vec2 _m0[];
+} velocity_1;
+
+layout(set = 0, binding = 2, std430) readonly buffer suspended
+{
+    float _m0[];
+} suspended_1;
+
+layout(set = 0, binding = 3, std430) readonly buffer water
+{
+    float _m0[];
+} water_1;
+
+layout(set = 0, binding = 4, std430) buffer flow_cells
+{
+    vec4 _m0[];
+} flow_cells_1;
+
+void main()
+{
+    bool _144 = false;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _144 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _144 = true;
+    }
+    if (_144)
+    {
+        return;
+    }
+    uint _168 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    flow_cells_1._m0[_168] = vec4(velocity_1._m0[_168], suspended_1._m0[_168] / max(water_1._m0[_168], 0.001000000047497451305389404296875), 0.0);
+}
+

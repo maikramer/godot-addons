@@ -1,0 +1,108 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+struct View
+{
+    mat4 world_from_clip;
+    mat4 clip_from_view;
+    vec3 world_position;
+    float exposure;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+struct Aerial
+{
+    vec3 transmittance;
+    vec3 in_scatter;
+};
+
+struct Integrated
+{
+    vec3 radiance;
+    float transmittance;
+    float depth_sum;
+    float depth_weight;
+};
+
+layout(set = 0, binding = 1, std140) uniform params
+{
+    CloudParams _m0;
+} params_1;
+
+layout(set = 0, binding = 15, std430) buffer horizon_ring
+{
+    vec4 _m0[32];
+} horizon_ring_1;
+
+layout(set = 0, binding = 9) uniform sampler smp_clamp;
+layout(set = 0, binding = 11) uniform textureCube sky_probe;
+
+vec3 horizon_sky(vec3 dir)
+{
+    vec3 _2466 = vec3(dir.x, 0.0, dir.z);
+    vec3 _2470 = mix(vec3(0.0, 0.0, -1.0), normalize(_2466), bvec3(length(_2466) > 9.9999997473787516355514526367188e-05));
+    vec3 _2473 = (_2470 * 0.999962151050567626953125) + vec3(0.0, 0.0086998902261257171630859375, 0.0);
+    vec3 _2483 = (_2470 * 0.9998486042022705078125) + vec3(0.0, 0.01739912293851375579833984375, 0.0);
+    return max((textureLod(samplerCube(sky_probe, smp_clamp), vec3(_2473.xy, -_2473.z), 0.0).xyz * 2.0) - textureLod(samplerCube(sky_probe, smp_clamp), vec3(_2483.xy, -_2483.z), 0.0).xyz, vec3(0.0)) * params_1._m0.sky.x;
+}
+
+void main()
+{
+    float _2568 = ((float(gl_LocalInvocationID.x) + 0.5) / 32.0) * 6.283185482025146484375;
+    horizon_ring_1._m0[gl_LocalInvocationID.x] = vec4(horizon_sky(vec3(sin(_2568), 0.0, -cos(_2568))), 1.0);
+}
+

@@ -1,0 +1,47 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/godot_grass/grass.gd" id="grass"]
+
+[sub_resource type="StandardMaterial3D" id="soil"]
+albedo_color = Color(0.34, 0.37, 0.16, 1)
+roughness = 1.0
+
+[sub_resource type="PlaneMesh" id="plane"]
+material = SubResource("soil")
+size = Vector2(500,500)
+
+[sub_resource type="ProceduralSkyMaterial" id="sky_mat"]
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_mat")
+
+[sub_resource type="Environment" id="env"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 3
+ambient_light_energy = 0.56
+tonemap_mode = 2
+ssao_enabled = true
+
+[node name="Meadow" type="Node3D"]
+
+[node name="Environment" type="WorldEnvironment" parent="."]
+environment = SubResource("env")
+
+[node name="Soil" type="MeshInstance3D" parent="."]
+mesh = SubResource("plane")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-38,-42,0)
+shadow_enabled = true
+directional_shadow_max_distance = 45.0
+light_energy = 1.35
+light_color = Color(1,0.93,0.80,1)
+
+[node name="Camera" type="Camera3D" parent="."]
+position = Vector3(1,0.85,2)
+rotation_degrees = Vector3(-15,0,0)
+current = true
+
+[node name="Grass" type="Node3D" parent="."]
+script = ExtResource("grass")

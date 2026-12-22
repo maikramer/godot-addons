@@ -1,0 +1,203 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+struct Blocker
+{
+    vec4 rot[3];
+    vec3 centre;
+    vec3 extent;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) readonly buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) readonly buffer sources
+{
+    vec4 _m0[];
+} sources_1;
+
+layout(set = 0, binding = 4, std430) readonly buffer blockers
+{
+    Blocker _m0[];
+} blockers_1;
+
+layout(set = 0, binding = 5, std430) buffer source_map
+{
+    vec2 _m0[];
+} source_map_1;
+
+bool segment_hits(Blocker b, vec3 p0, vec3 p1)
+{
+    float t_in = 0.0;
+    float t_out = 1.0;
+    int a = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _154 = p0 - b.centre;
+    vec3 _156 = p1 - b.centre;
+    vec3 _169 = vec3(dot(b.rot[0].xyz, _154), dot(b.rot[1].xyz, _154), dot(b.rot[2].xyz, _154));
+    vec3 _183 = vec3(dot(b.rot[0].xyz, _156), dot(b.rot[1].xyz, _156), dot(b.rot[2].xyz, _156)) - _169;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(a < 3))
+        {
+            break;
+        }
+        if (abs((a == 2) ? _183.z : ((a == 1) ? _183.y : _183.x)) < 1.0000000116860974230803549289703e-07)
+        {
+            if (abs((a == 2) ? _169.z : ((a == 1) ? _169.y : _169.x)) > ((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)))
+            {
+                return false;
+            }
+        }
+        else
+        {
+            float _257 = 1.0 / ((a == 2) ? _183.z : ((a == 1) ? _183.y : _183.x));
+            float _281 = ((-((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x))) - ((a == 2) ? _169.z : ((a == 1) ? _169.y : _169.x))) * _257;
+            float _304 = (((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)) - ((a == 2) ? _169.z : ((a == 1) ? _169.y : _169.x))) * _257;
+            t_in = max(t_in, min(_281, _304));
+            t_out = min(t_out, max(_281, _304));
+        }
+        a++;
+        continue;
+    }
+    return t_in <= t_out;
+}
+
+void main()
+{
+    bool _341 = false;
+    float rate = 0.0;
+    uint i = 0u;
+    bool _339 = false;
+    bool _335 = false;
+    float mask = 1.0;
+    uint i_1 = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _335 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _335 = true;
+    }
+    if (_335)
+    {
+        return;
+    }
+    ivec2 _364 = ivec2(gl_GlobalInvocationID.xy);
+    uint _369 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    vec2 _379 = params_1._m0.grid.origin + ((vec2(_364) + vec2(0.5)) * params_1._m0.grid.cell);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i_1 < params_1._m0.flags.z))
+        {
+            break;
+        }
+        vec2 _410 = _379 - sources_1._m0[i_1].xy;
+        ivec2 _421 = ivec2(clamp(floor((sources_1._m0[i_1].xy - params_1._m0.grid.origin) / vec2(params_1._m0.grid.cell)), vec2(-2147483648.0), vec2(2147483520.0)));
+        if (!(dot(_410, _410) <= (sources_1._m0[i_1].z * sources_1._m0[i_1].z)))
+        {
+            if (_421.x == _364.x)
+            {
+                _341 = _421.y == _364.y;
+            }
+            else
+            {
+                _341 = false;
+            }
+            _339 = _341;
+        }
+        else
+        {
+            _339 = true;
+        }
+        if (_339)
+        {
+            rate += sources_1._m0[i_1].w;
+        }
+        i_1++;
+        continue;
+    }
+    if (params_1._m0.flags.w > 0u)
+    {
+        vec3 _467 = vec3(_379.x, (params_1._m0.extra.x + bedrock_1._m0[_369]) + sediment_1._m0[_369], _379.y);
+        vec3 _468 = _467 + vec3(0.0, 10000.0, 0.0);
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i < params_1._m0.flags.w))
+            {
+                break;
+            }
+            if (segment_hits(blockers_1._m0[i], _467, _468))
+            {
+                mask = 0.0;
+                break;
+            }
+            i++;
+            continue;
+        }
+    }
+    source_map_1._m0[_369] = vec2(rate, mask);
+}
+

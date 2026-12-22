@@ -1,0 +1,399 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct Gust
+{
+    vec4 a;
+    vec4 b;
+};
+
+struct Params
+{
+    uvec4 size;
+    ivec4 origin;
+    ivec4 prev_origin;
+    vec4 wind;
+    vec4 forcing;
+    vec4 misc;
+    vec4 noise_offset;
+    TerrainParams terrain;
+    Gust gusts[16];
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    Params _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer vel_in
+{
+    vec4 _m0[];
+} vel_in_1;
+
+layout(set = 0, binding = 2, std430) buffer vel_out
+{
+    vec4 _m0[];
+} vel_out_1;
+
+layout(set = 0, binding = 3, std430) buffer solid
+{
+    uint _m0[];
+} solid_1;
+
+layout(set = 0, binding = 8, std430) readonly buffer terrain_cells
+{
+    vec4 _m0[];
+} terrain_cells_1;
+
+ivec3 dims()
+{
+    return ivec3(params_1._m0.size.xyz);
+}
+
+ivec3 naga_mod(ivec3 lhs, ivec3 rhs)
+{
+    bvec3 _966 = equal(rhs, ivec3(0));
+    bvec3 _971 = equal(lhs, ivec3(int(0x80000000)));
+    bvec3 _972 = equal(rhs, ivec3(-1));
+    bvec3 _973 = bvec3(_971.x && _972.x, _971.y && _972.y, _971.z && _972.z);
+    ivec3 _976 = mix(rhs, ivec3(1), bvec3(_966.x || _973.x, _966.y || _973.y, _966.z || _973.z));
+    return lhs - ((lhs / _976) * _976);
+}
+
+uint slot(ivec3 w)
+{
+    ivec3 _2399 = dims();
+    ivec3 _2402 = naga_mod(naga_mod(w, _2399) + _2399, _2399);
+    return uint(_2402.x + (_2399.x * (_2402.y + (_2399.y * _2402.z))));
+}
+
+float cell()
+{
+    return params_1._m0.misc.x;
+}
+
+vec3 centre(ivec3 g)
+{
+    return (vec3(params_1._m0.origin.xyz + g) + vec3(0.5)) * cell();
+}
+
+bool terrain_live(TerrainParams params_2)
+{
+    return params_2.misc.z > 0.5;
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _151 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_151.y * params_2.size.x) + _151.x;
+}
+
+GridTaps grid_taps(GridParams params_2, vec2 p)
+{
+    GridTaps t = GridTaps(0u, 0u, 0u, 0u, vec2(0.0), false);
+    bool _173 = false;
+    vec2 _182 = ((p - params_2.origin) / vec2(params_2.cell)) - vec2(0.5);
+    ivec2 _189 = ivec2(clamp(floor(_182), vec2(-2147483648.0), vec2(2147483520.0)));
+    t.i00 = grid_index(params_2, _189);
+    t.i10 = grid_index(params_2, _189 + ivec2(1, 0));
+    t.i01 = grid_index(params_2, _189 + ivec2(0, 1));
+    t.i11 = grid_index(params_2, _189 + ivec2(1));
+    t.w = _182 - floor(_182);
+    vec2 _214 = p - params_2.origin;
+    if (all(greaterThanEqual(_214, vec2(0.0))))
+    {
+        _173 = all(lessThanEqual(_214, vec2(params_2.size) * params_2.cell));
+    }
+    else
+    {
+        _173 = false;
+    }
+    t.inside = _173;
+    return t;
+}
+
+float ground_at(vec2 xz)
+{
+    if (!terrain_live(params_1._m0.terrain))
+    {
+        return 0.0;
+    }
+    GridTaps _2477 = grid_taps(params_1._m0.terrain.grid, xz);
+    return params_1._m0.terrain.misc.x + mix(mix(terrain_cells_1._m0[_2477.i00].x, terrain_cells_1._m0[_2477.i10].x, _2477.w.x), mix(terrain_cells_1._m0[_2477.i01].x, terrain_cells_1._m0[_2477.i11].x, _2477.w.x), _2477.w.y);
+}
+
+float solid_ground_at(vec2 xz)
+{
+    return max(max(ground_at(xz + vec2(1.0)), ground_at(xz + vec2(-1.0, 1.0))), max(ground_at(xz + vec2(1.0, -1.0)), ground_at(xz + vec2(-1.0))));
+}
+
+float log_law(float z)
+{
+    return (params_1._m0.wind.z * log(max(z, params_1._m0.forcing.x) / params_1._m0.forcing.x)) / log(10.0 / params_1._m0.forcing.x);
+}
+
+uint naga_mod(uint lhs, uint rhs)
+{
+    return lhs % ((rhs == 0u) ? 1u : rhs);
+}
+
+vec3 seed_offset(uint k)
+{
+    return vec3(float(naga_mod(k * 1031u, 4096u)), float(naga_mod(k * 2053u, 4096u)), float(naga_mod(k * 3079u, 4096u)));
+}
+
+uvec3 pcg3d(uvec3 v_in)
+{
+    uvec3 v = uvec3(0u);
+    v = (v_in * uvec3(1664525u)) + uvec3(1013904223u);
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v ^= (v >> uvec3(16u));
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    return v;
+}
+
+vec3 hash33(ivec3 p)
+{
+    return vec3(pcg3d(uvec3(p & ivec3(4095))) >> uvec3(8u)) * 5.9604644775390625e-08;
+}
+
+vec3 lattice_gradient(ivec3 cell_1)
+{
+    return normalize(((hash33(cell_1) * 2.0) - vec3(1.0)) + vec3(9.9999999747524270787835121154785e-07));
+}
+
+vec4 perlin3_d(vec3 p)
+{
+    ivec3 _366 = ivec3(clamp(floor(p), vec3(-2147483648.0), vec3(2147483520.0)));
+    vec3 _368 = p - floor(p);
+    vec3 _375 = ((_368 * _368) * _368) * ((_368 * ((_368 * 6.0) - vec3(15.0))) + vec3(10.0));
+    vec3 _382 = lattice_gradient(_366);
+    vec3 _384 = lattice_gradient(_366 + ivec3(1, 0, 0));
+    vec3 _386 = lattice_gradient(_366 + ivec3(0, 1, 0));
+    vec3 _388 = lattice_gradient(_366 + ivec3(1, 1, 0));
+    vec3 _390 = lattice_gradient(_366 + ivec3(0, 0, 1));
+    vec3 _392 = lattice_gradient(_366 + ivec3(1, 0, 1));
+    vec3 _394 = lattice_gradient(_366 + ivec3(0, 1, 1));
+    vec3 _396 = lattice_gradient(_366 + ivec3(1));
+    float _397 = dot(_382, _368);
+    float _399 = dot(_384, _368 - vec3(1.0, 0.0, 0.0));
+    float _401 = dot(_386, _368 - vec3(0.0, 1.0, 0.0));
+    float _403 = dot(_388, _368 - vec3(1.0, 1.0, 0.0));
+    float _405 = dot(_390, _368 - vec3(0.0, 0.0, 1.0));
+    float _407 = dot(_392, _368 - vec3(1.0, 0.0, 1.0));
+    float _409 = dot(_394, _368 - vec3(0.0, 1.0, 1.0));
+    float _412 = _399 - _397;
+    float _413 = _401 - _397;
+    float _414 = _405 - _397;
+    float _417 = ((_397 - _399) - _401) + _403;
+    float _420 = ((_397 - _401) - _405) + _409;
+    float _423 = ((_397 - _399) - _405) + _407;
+    float _431 = (((((((-_397) + _399) + _401) - _403) + _405) - _407) - _409) + dot(_396, _368 - vec3(1.0));
+    vec4 _530 = vec4(((((((_397 + (_375.x * _412)) + (_375.y * _413)) + (_375.z * _414)) + ((_375.x * _375.y) * _417)) + ((_375.y * _375.z) * _420)) + ((_375.z * _375.x) * _423)) + (((_375.x * _375.y) * _375.z) * _431), (((((((_382 + ((_384 - _382) * _375.x)) + ((_386 - _382) * _375.y)) + ((_390 - _382) * _375.z)) + ((((_382 - _384) - _386) + _388) * (_375.x * _375.y))) + ((((_382 - _386) - _390) + _394) * (_375.y * _375.z))) + ((((_382 - _384) - _390) + _392) * (_375.z * _375.x))) + (((((((((-_382) + _384) + _386) - _388) + _390) - _392) - _394) + _396) * ((_375.x * _375.y) * _375.z))) + ((((_368 * 30.0) * _368) * ((_368 * (_368 - vec3(2.0))) + vec3(1.0))) * (((vec3(_412, _413, _414) + (_375.yzx * vec3(_417, _420, _423))) + (_375.zxy * vec3(_423, _417, _420))) + ((_375.yzx * _375.zxy) * _431))));
+    return _530 * 1.1547000408172607421875;
+}
+
+vec3 ramped_curl(vec3 p, float z, float scale)
+{
+    vec4 _2549 = perlin3_d(p + seed_offset(11u));
+    vec4 _2552 = perlin3_d(p + seed_offset(12u));
+    vec4 _2555 = perlin3_d(p + seed_offset(13u));
+    float _2567 = clamp(z / 4.0, 0.0, 1.0);
+    return (vec3(_2555.z - _2552.w, _2549.w - _2555.y, _2552.y - _2549.z) * ((_2567 * _2567) * (3.0 - (2.0 * _2567)))) + (vec3(_2555.x, 0.0, -_2549.x) * ((((6.0 * _2567) * (1.0 - _2567)) / 4.0) * scale));
+}
+
+vec4 target_wind(vec3 pos, float z)
+{
+    vec3 gust = vec3(0.0);
+    uint k = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _2610 = (pos / vec3(params_1._m0.forcing.w)) + params_1._m0.noise_offset.xyz;
+    vec3 _2620 = ((ramped_curl(_2610, z, params_1._m0.forcing.w) * 0.87209999561309814453125) + (ramped_curl(_2610 * 2.0, z, 0.5 * params_1._m0.forcing.w) * 0.489499986171722412109375)) * params_1._m0.forcing.z;
+    float _2625 = log_law(z) / max(params_1._m0.wind.z, 0.001000000047497451305389404296875);
+    uint _2630 = uint(clamp(params_1._m0.misc.w, 0.0, 4294967040.0));
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(k < _2630))
+        {
+            break;
+        }
+        float _2663 = dot(pos.xz - params_1._m0.gusts[k].a.xy, params_1._m0.gusts[k].a.zw);
+        float _2666 = 0.5 * params_1._m0.gusts[k].b.x;
+        if (abs(_2663) < _2666)
+        {
+            gust += (vec3(params_1._m0.gusts[k].a.z, 0.0, params_1._m0.gusts[k].a.w) * ((params_1._m0.gusts[k].b.y * (0.5 * (1.0 + cos((3.1415927410125732421875 * _2663) / _2666)))) * _2625));
+        }
+        k++;
+        continue;
+    }
+    vec3 _2692 = ((vec3(params_1._m0.wind.x, 0.0, params_1._m0.wind.y) * log_law(z)) + _2620) + gust;
+    return vec4(_2692, length(_2620 + gust) / max(length(_2692), 0.100000001490116119384765625));
+}
+
+void main()
+{
+    bool _2777 = false;
+    bool _2779 = false;
+    vec4 v = vec4(0.0);
+    if (any(greaterThanEqual(gl_GlobalInvocationID, params_1._m0.size.xyz)))
+    {
+        return;
+    }
+    ivec3 _2792 = ivec3(gl_GlobalInvocationID);
+    ivec3 _2796 = params_1._m0.origin.xyz + _2792;
+    uint _2797 = slot(_2796);
+    vec3 _2798 = centre(_2792);
+    float _2801 = solid_ground_at(_2798.xz);
+    bool _2802 = _2798.y < _2801;
+    solid_1._m0[_2797] = uint(_2802);
+    float _2808 = ground_at(_2798.xz);
+    if (_2802)
+    {
+        vel_out_1._m0[_2797] = vec4(0.0);
+        return;
+    }
+    vec4 _2813 = target_wind(_2798, _2798.y - _2808);
+    if (!(params_1._m0.origin.w != 0))
+    {
+        _2777 = any(lessThan(_2796, params_1._m0.prev_origin.xyz));
+    }
+    else
+    {
+        _2777 = true;
+    }
+    if (!_2777)
+    {
+        _2779 = any(greaterThanEqual(_2796, (params_1._m0.prev_origin.xyz + dims())));
+    }
+    else
+    {
+        _2779 = true;
+    }
+    v = vel_in_1._m0[_2797];
+    if (_2779)
+    {
+        v = _2813;
+    }
+    else
+    {
+        v += ((_2813 - v) * params_1._m0.forcing.y);
+    }
+    vel_out_1._m0[_2797] = v;
+}
+

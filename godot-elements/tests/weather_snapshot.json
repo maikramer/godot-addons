@@ -1,0 +1,98 @@
+{
+  "director": {
+    "scheduled": "PartlyCloudy",
+    "scheduled_direction": [
+      0.9905711,
+      -0.13699988
+    ],
+    "forced": "Rain",
+    "pending": null,
+    "transition": {
+      "from": {
+        "cover": 0.05,
+        "mm_h": 0.0,
+        "rh": 0.5,
+        "wind": 3.0,
+        "direction": [
+          1.0,
+          0.0
+        ],
+        "gust": 0.2,
+        "visibility": 40000.0,
+        "storm": 0.0,
+        "dust": 0.0,
+        "delta_t": 2.0,
+        "snow_cap": 0.0
+      },
+      "to": {
+        "cover": 1.0,
+        "mm_h": 4.0,
+        "rh": 0.95,
+        "wind": 7.0,
+        "direction": [
+          0.9905711,
+          -0.13699988
+        ],
+        "gust": 0.5,
+        "visibility": 3000.0,
+        "storm": 0.0,
+        "dust": 0.0,
+        "delta_t": -3.0,
+        "snow_cap": 0.0
+      },
+      "preset": "Rain",
+      "start_h": 232052.0,
+      "duration_h": 0.0
+    },
+    "current": {
+      "cover": 1.0,
+      "mm_h": 4.0,
+      "rh": 0.95,
+      "wind": 7.0,
+      "direction": [
+        0.9905711,
+        -0.13699988
+      ],
+      "gust": 0.5,
+      "visibility": 3000.0,
+      "storm": 0.0,
+      "dust": 0.0,
+      "delta_t": -3.0,
+      "snow_cap": 0.0
+    },
+    "last_hour": 232052
+  },
+  "surface": {
+    "wetness": 1.0,
+    "snow_cover": 0.0,
+    "snow_depth_m": 0.0,
+    "snow_water_mm": 0.0,
+    "snow_density": 100.0,
+    "last_hours": 232052.0
+  },
+  "history": {
+    "capacity": 31,
+    "days": [],
+    "today": {
+      "date": {
+        "year": 2026,
+        "month": 6,
+        "day": 21
+      },
+      "hours": 12.0,
+      "temperature": 207.94862365722656,
+      "humidity": 11.399999856948853,
+      "precipitation_mm": 48.0,
+      "snowfall_mm": 0.0,
+      "min_c": 17.329052,
+      "max_c": 17.329052
+    },
+    "last_hours": 232052.0
+  },
+  "strikes": {
+    "seed": 0,
+    "index": 0,
+    "need": 0.5966258154155825
+  },
+  "last": 232052.0
+}

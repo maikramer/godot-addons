@@ -1,0 +1,166 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) buffer tflux_a
+{
+    vec4 _m0[];
+} tflux_a_1;
+
+layout(set = 0, binding = 4, std430) buffer tflux_b
+{
+    vec4 _m0[];
+} tflux_b_1;
+
+layout(set = 0, binding = 5, std430) buffer moved
+{
+    vec2 _m0[];
+} moved_1;
+
+bool in_grid(ivec2 c)
+{
+    bool _138 = false;
+    bool _140 = false;
+    bool _142 = false;
+    ivec2 _149 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _138 = c.y >= 0;
+    }
+    else
+    {
+        _138 = false;
+    }
+    if (_138)
+    {
+        _140 = c.x < _149.x;
+    }
+    else
+    {
+        _140 = false;
+    }
+    if (_140)
+    {
+        _142 = c.y < _149.y;
+    }
+    else
+    {
+        _142 = false;
+    }
+    return _142;
+}
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+void main()
+{
+    bool _266 = false;
+    float received = 0.0;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _266 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _266 = true;
+    }
+    if (_266)
+    {
+        return;
+    }
+    ivec2 _286 = ivec2(gl_GlobalInvocationID.xy);
+    uint _291 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    ivec2 _292 = _286 + ivec2(-1, 0);
+    ivec2 _293 = _286 + ivec2(1, 0);
+    ivec2 _294 = _286 + ivec2(0, -1);
+    ivec2 _295 = _286 + ivec2(0, 1);
+    if (in_grid(_292))
+    {
+        received += tflux_a_1._m0[cell_index(_292)].y;
+    }
+    if (in_grid(_293))
+    {
+        received += tflux_a_1._m0[cell_index(_293)].x;
+    }
+    if (in_grid(_294))
+    {
+        received += tflux_a_1._m0[cell_index(_294)].w;
+    }
+    if (in_grid(_295))
+    {
+        received += tflux_a_1._m0[cell_index(_295)].z;
+    }
+    ivec2 _329 = _286 + ivec2(-1);
+    ivec2 _330 = _286 + ivec2(1, -1);
+    ivec2 _331 = _286 + ivec2(-1, 1);
+    ivec2 _332 = _286 + ivec2(1);
+    if (in_grid(_329))
+    {
+        received += tflux_b_1._m0[cell_index(_329)].w;
+    }
+    if (in_grid(_330))
+    {
+        received += tflux_b_1._m0[cell_index(_330)].z;
+    }
+    if (in_grid(_331))
+    {
+        received += tflux_b_1._m0[cell_index(_331)].y;
+    }
+    if (in_grid(_332))
+    {
+        received += tflux_b_1._m0[cell_index(_332)].x;
+    }
+    vec2 _367 = moved_1._m0[_291];
+    sediment_1._m0[_291] = (sediment_1._m0[_291] - _367.x) + received;
+    bedrock_1._m0[_291] -= _367.y;
+}
+

@@ -1,0 +1,104 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TerrainParams _m0;
+} params_1;
+
+layout(set = 0, binding = 4, std430) buffer cells
+{
+    vec4 _m0[];
+} cells_1;
+
+layout(set = 0, binding = 5, std430) buffer height_rb
+{
+    vec2 _m0[];
+} height_rb_1;
+
+uvec2 naga_div(uvec2 lhs, uvec2 rhs)
+{
+    return lhs / mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+void main()
+{
+    vec2 sum = vec2(0.0);
+    bool _199 = false;
+    uint j = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    uint _212 = uint(clamp(params_1._m0.misc.y, 0.0, 4294967040.0));
+    uvec2 _216 = naga_div(params_1._m0.grid.size, uvec2(_212));
+    if (!(gl_GlobalInvocationID.x >= _216.x))
+    {
+        _199 = gl_GlobalInvocationID.y >= _216.y;
+    }
+    else
+    {
+        _199 = true;
+    }
+    if (_199)
+    {
+        return;
+    }
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j < _212))
+        {
+            break;
+        }
+        uint i = 0u;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i < _212))
+            {
+                break;
+            }
+            uvec2 _283 = uvec2((gl_GlobalInvocationID.x * _212) + i, (gl_GlobalInvocationID.y * _212) + j);
+            sum += cells_1._m0[(_283.y * params_1._m0.grid.size.x) + _283.x].xy;
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    height_rb_1._m0[(gl_GlobalInvocationID.y * _216.x) + gl_GlobalInvocationID.x] = sum / vec2(float(_212 * _212));
+}
+

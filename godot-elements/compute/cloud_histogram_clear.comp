@@ -1,0 +1,68 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+layout(set = 0, binding = 1, std430) buffer histogram
+{
+    uint _m0[256];
+} histogram_1;
+
+void main()
+{
+    atomicExchange(histogram_1._m0[gl_LocalInvocationIndex], 0u);
+}
+

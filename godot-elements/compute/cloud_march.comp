@@ -1,0 +1,873 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct View
+{
+    mat4 world_from_clip;
+    mat4 clip_from_view;
+    vec3 world_position;
+    float exposure;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+struct Aerial
+{
+    vec3 transmittance;
+    vec3 in_scatter;
+};
+
+struct Integrated
+{
+    vec3 radiance;
+    float transmittance;
+    float depth_sum;
+    float depth_weight;
+};
+
+const uvec2 _1723[4] = uvec2[](uvec2(0u), uvec2(1u), uvec2(1u, 0u), uvec2(0u, 1u));
+const uvec2 _1737[16] = uvec2[](uvec2(0u), uvec2(2u), uvec2(2u, 0u), uvec2(0u, 2u), uvec2(1u), uvec2(3u), uvec2(3u, 1u), uvec2(1u, 3u), uvec2(1u, 0u), uvec2(3u, 2u), uvec2(3u, 0u), uvec2(1u, 2u), uvec2(0u, 1u), uvec2(2u, 3u), uvec2(2u, 1u), uvec2(0u, 3u));
+const float _2421[6] = float[](15.0, 60.0, 150.0, 330.0, 690.0, 1800.0);
+const float _2426[6] = float[](30.0, 60.0, 120.0, 240.0, 480.0, 1740.0);
+
+layout(set = 0, binding = 0, std140) uniform view
+{
+    View _m0;
+} view_1;
+
+layout(set = 0, binding = 1, std140) uniform params
+{
+    CloudParams _m0;
+} params_1;
+
+layout(set = 0, binding = 2) uniform texture3D base_tex;
+layout(set = 0, binding = 3) uniform texture3D detail_tex;
+layout(set = 0, binding = 4) uniform texture2D weather_tex;
+layout(set = 0, binding = 5) uniform texture2D transmittance_lut;
+layout(set = 0, binding = 6) uniform texture3D aerial_lut;
+layout(set = 0, binding = 7) uniform texture2D depth_tex;
+layout(set = 0, binding = 8) uniform sampler smp_repeat;
+layout(set = 0, binding = 9) uniform sampler smp_clamp;
+layout(set = 0, binding = 10, rgba16f) uniform writeonly image2D march_out;
+layout(set = 0, binding = 11) uniform textureCube sky_probe;
+
+uint naga_mod(uint lhs, uint rhs)
+{
+    return lhs % ((rhs == 0u) ? 1u : rhs);
+}
+
+uvec2 slot_offset(uint frame, uint k)
+{
+    if (k == 4u)
+    {
+        return _1737[naga_mod(frame, 16u)];
+    }
+    if (k == 2u)
+    {
+        return _1723[naga_mod(frame, 4u)];
+    }
+    return uvec2(0u);
+}
+
+bool is_orthographic(mat4 clip_from_view)
+{
+    return clip_from_view[3].w == 1.0;
+}
+
+ViewRay view_ray(vec2 uv, mat4 world_from_clip, vec3 cam, bool orthographic, vec3 focus, float units)
+{
+    vec2 _1652 = vec2((uv.x * 2.0) - 1.0, 1.0 - (uv.y * 2.0));
+    vec4 _1654 = world_from_clip * vec4(_1652, 1.0, 1.0);
+    vec3 _1660 = (_1654.xyz / vec3(_1654.w)) / vec3(units);
+    if (orthographic)
+    {
+        vec4 _1664 = world_from_clip * vec4(_1652, 0.5, 1.0);
+        vec3 _1672 = normalize(((_1664.xyz / vec3(_1664.w)) / vec3(units)) - _1660);
+        return ViewRay(_1660 + (_1672 * dot(focus - _1660, _1672)), _1672);
+    }
+    vec3 _1679 = cam / vec3(units);
+    return ViewRay(_1679, normalize(_1660 - _1679));
+}
+
+vec2 sphere_roots(float o_r, float mu, float r)
+{
+    float t2 = 0.0;
+    float _1475 = o_r * mu;
+    float _1478 = (o_r - r) * (o_r + r);
+    float _1480 = (_1475 * _1475) - _1478;
+    if (_1480 < 0.0)
+    {
+        return vec2(1.0, -1.0);
+    }
+    float _1484 = sqrt(_1480);
+    float _1489 = -(_1475 + ((_1475 >= 0.0) ? _1484 : (-_1484)));
+    if (abs(_1489) > 9.9999999747524270787835121154785e-07)
+    {
+        t2 = _1478 / _1489;
+    }
+    return vec2(min(_1489, t2), max(_1489, t2));
+}
+
+vec2 shell_range(float o_r, float mu, float h_b, float h_t, float big_r)
+{
+    vec2 _1511 = sphere_roots(o_r, mu, big_r + h_t);
+    if (_1511.y <= 0.0)
+    {
+        return vec2(0.0);
+    }
+    float _1517 = max(_1511.x, 0.0);
+    float _1518 = _1511.y;
+    vec2 _1520 = sphere_roots(o_r, mu, big_r + h_b);
+    if (_1520.x > _1520.y)
+    {
+        return vec2(_1517, _1518);
+    }
+    float _1528 = min(_1518, _1520.x);
+    if (_1528 > _1517)
+    {
+        return vec2(_1517, _1528);
+    }
+    return vec2(max(_1517, _1520.y), _1518);
+}
+
+float veil_depth(vec2 shell)
+{
+    return max(shell.x, 16000.0) + 4000.0;
+}
+
+vec2 transmittance_uv(float r, float mu, float ri, float ro)
+{
+    float _2201 = sqrt((ro * ro) - (ri * ri));
+    float _2206 = sqrt(max((r * r) - (ri * ri), 0.0));
+    float _2219 = ro - r;
+    return vec2((max(((-r) * mu) + sqrt(max(((r * r) * ((mu * mu) - 1.0)) + (ro * ro), 0.0)), 0.0) - _2219) / ((_2206 + _2201) - _2219), _2206 / _2201);
+}
+
+vec3 sample_transmittance(texture2D lut, sampler smp, float r, float mu, CloudParams p)
+{
+    return textureLod(sampler2D(lut, smp), transmittance_uv(r, mu, p.camera.w, p.atmo.x), 0.0).xyz;
+}
+
+vec3 air_transmittance(vec3 dir, float depth, float o_r)
+{
+    float _2590 = sqrt(max(((o_r * o_r) + (((2.0 * o_r) * depth) * dir.y)) + (depth * depth), 1.0));
+    float _2594 = ((o_r * dir.y) + depth) / _2590;
+    if (dir.y < 0.0)
+    {
+        return min(sample_transmittance(transmittance_lut, smp_clamp, _2590, -_2594, params_1._m0) / max(sample_transmittance(transmittance_lut, smp_clamp, o_r, -dir.y, params_1._m0), vec3(9.9999999747524270787835121154785e-07)), vec3(1.0));
+    }
+    return min(sample_transmittance(transmittance_lut, smp_clamp, o_r, dir.y, params_1._m0) / max(sample_transmittance(transmittance_lut, smp_clamp, _2590, _2594, params_1._m0), vec3(9.9999999747524270787835121154785e-07)), vec3(1.0));
+}
+
+Aerial aerial_perspective(vec2 uv, vec3 dir, float depth, float o_r)
+{
+    vec3 _2640 = air_transmittance(dir, depth, o_r);
+    return Aerial(_2640, (exp(textureLod(sampler3D(aerial_lut, smp_clamp), vec3(uv, clamp((depth / params_1._m0.atmo.y) - (0.5 / params_1._m0.atmo.z), 0.0, 1.0)), 0.0).xyz) * clamp(depth / (params_1._m0.atmo.y / params_1._m0.atmo.z), 0.0, 1.0)) + ((vec3(1.0) - _2640) * params_1._m0.sky.yzw));
+}
+
+vec3 sky_irradiance()
+{
+    vec3 sum = vec3(0.0);
+    uint i = 0u;
+    uvec2 loop_bound = uvec2(4294967295u);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < 16u))
+        {
+            break;
+        }
+        float _2338 = (float(i) + 0.5) / 16.0;
+        float _2342 = sqrt(max(1.0 - (_2338 * _2338), 0.0));
+        float _2345 = 2.3999631404876708984375 * float(i);
+        sum += textureLod(samplerCube(sky_probe, smp_clamp), vec3(_2342 * cos(_2345), _2338, (-_2342) * sin(_2345)), 0.0).xyz;
+        i++;
+        continue;
+    }
+    return (((sum / vec3(16.0)) * params_1._m0.air.y) + vec3(params_1._m0.atmo.w)) * 3.1415927410125732421875;
+}
+
+float ground_before_layer(float o_r, float mu, float shell_in, float big_r)
+{
+    bool _1544 = false;
+    bool _1547 = false;
+    vec2 _1550 = sphere_roots(o_r, mu, big_r);
+    if (_1550.x > 0.0)
+    {
+        _1544 = _1550.x <= _1550.y;
+    }
+    else
+    {
+        _1544 = false;
+    }
+    if (_1544)
+    {
+        _1547 = _1550.x < shell_in;
+    }
+    else
+    {
+        _1547 = false;
+    }
+    if (_1547)
+    {
+        return _1550.x;
+    }
+    return -1.0;
+}
+
+vec3 horizon_sky(vec3 dir)
+{
+    vec3 _2734 = vec3(dir.x, 0.0, dir.z);
+    vec3 _2738 = mix(vec3(0.0, 0.0, -1.0), normalize(_2734), bvec3(length(_2734) > 9.9999997473787516355514526367188e-05));
+    vec3 _2741 = (_2738 * 0.999962151050567626953125) + vec3(0.0, 0.0086998902261257171630859375, 0.0);
+    vec3 _2751 = (_2738 * 0.9998486042022705078125) + vec3(0.0, 0.01739912293851375579833984375, 0.0);
+    return max((textureLod(samplerCube(sky_probe, smp_clamp), vec3(_2741.xy, -_2741.z), 0.0).xyz * 2.0) - textureLod(samplerCube(sky_probe, smp_clamp), vec3(_2751.xy, -_2751.z), 0.0).xyz, vec3(0.0)) * params_1._m0.sky.x;
+}
+
+vec4 ground_haze(float ground_m, vec3 sky)
+{
+    float _2714 = exp((-params_1._m0.haze.w) * max(ground_m, 32000.0));
+    return vec4(mix(sky, params_1._m0.haze.xyz / vec3(max(params_1._m0.probe.x, 1.0000000031710768509710513471353e-30)), vec3(1.0 - exp((-params_1._m0.air.x) * 32000.0))) * (1.0 - _2714), _2714);
+}
+
+float planet_visibility(float h, float mu, float big_r)
+{
+    float _2186 = (-sqrt(max(h * ((2.0 * big_r) + h), 0.0))) / (big_r + h);
+    return smoothstep(_2186 - 0.00439999997615814208984375, _2186 + 0.00439999997615814208984375, mu);
+}
+
+vec3 light_at(texture2D lut, sampler smp, float h, float mu, CloudParams p)
+{
+    float _2260 = planet_visibility(h, mu, p.camera.w);
+    if (_2260 <= 0.0)
+    {
+        return vec3(0.0);
+    }
+    return (p.light_e.xyz * sample_transmittance(lut, smp, p.camera.w + h, clamp(mu, -1.0, 1.0), p)) * _2260;
+}
+
+vec3 ambient_light(vec3 sky_e, float s)
+{
+    float _2383 = dot(sky_e, vec3(0.2125999927520751953125, 0.715200006961822509765625, 0.072200000286102294921875));
+    if (!(_2383 > 9.9999999600419720025001879548654e-13))
+    {
+        return vec3(s);
+    }
+    return sky_e * (s / _2383);
+}
+
+float hg(float cos_t, float g)
+{
+    float _2152 = g * g;
+    return (1.0 - _2152) / (12.56637096405029296875 * pow((1.0 + _2152) - ((2.0 * g) * cos_t), 1.5));
+}
+
+float phase(float cos_t)
+{
+    return (0.699999988079071044921875 * hg(cos_t, 0.800000011920928955078125)) + (0.300000011920928955078125 * hg(cos_t, -0.5));
+}
+
+vec3 cloud_scatter(vec3 sun, float tau_l, float tau_b, float mu_l, float cos_t, float powder_weight, vec3 ambient)
+{
+    float _2530 = 2.0 * 3.3333332538604736328125;
+    return (sun * (((mix(1.0, 1.0 - exp((-2.0) * tau_l), powder_weight) * exp(-tau_l)) * phase(cos_t)) + (((0.2164507210254669189453125 * sqrt(max(mu_l, 0.0))) * (tau_b + 3.3333332538604736328125)) / ((tau_l + tau_b) + _2530)))) + ambient;
+}
+
+vec4 far_veil(vec3 dir, vec2 shell, float o_r, Aerial air, vec3 sky_e)
+{
+    float _2793 = ground_before_layer(o_r, dir.y, shell.x, params_1._m0.camera.w);
+    if (_2793 > 0.0)
+    {
+        return ground_haze(_2793, horizon_sky(dir));
+    }
+    float _2800 = max(shell.x, 16000.0);
+    float _2813 = (params_1._m0.layer.w * (1.0 - exp((-max(shell.y - _2800, 0.0)) / 4000.0))) * smoothstep(-0.02999999932944774627685546875, 0.0, dir.y);
+    if (_2813 <= 0.0)
+    {
+        return vec4(0.0, 0.0, 0.0, 1.0);
+    }
+    vec3 _2822 = dir * _2800;
+    float _2834 = (dot(_2822.xz, params_1._m0.light.xyz.xz) + ((o_r + _2822.y) * params_1._m0.light.xyz.y)) / (params_1._m0.camera.w + params_1._m0.layer.x);
+    float _2839 = smoothstep(0.60000002384185791015625, 0.949999988079071044921875, params_1._m0.layer.w);
+    float _2849 = dot(dir, params_1._m0.light.xyz);
+    return vec4(((cloud_scatter(light_at(transmittance_lut, smp_clamp, params_1._m0.layer.x, _2834, params_1._m0), (5.0 * mix(1.0, 1.0 / max(params_1._m0.light.xyz.y, 0.100000001490116119384765625), _2839)) * (1.0 + params_1._m0.weather.w), 5.0 * (1.0 - _2839), _2834, _2849, clamp(0.5 - (0.5 * _2849), 0.0, 1.0), ambient_light(sky_e, params_1._m0.light_e.w * 0.20000000298023223876953125)) * air.transmittance) + air.in_scatter) * _2813, 1.0 - _2813);
+}
+
+vec4 exposed(vec4 c)
+{
+    return vec4(c.xyz * view_1._m0.exposure, c.w);
+}
+
+float scene_distance(vec2 uv, float depth, mat4 world_from_clip, ViewRay ray, float units)
+{
+    if (depth <= 0.0)
+    {
+        return 1000000015047466219876688855040.0;
+    }
+    vec4 _1703 = world_from_clip * vec4(vec2((uv.x * 2.0) - 1.0, 1.0 - (uv.y * 2.0)), depth, 1.0);
+    return dot(((_1703.xyz / vec3(_1703.w)) / vec3(units)) - ray.origin, ray.dir);
+}
+
+float altitude(vec2 rel_xz, float y, float big_r)
+{
+    float _1454 = dot(rel_xz, rel_xz);
+    return (_1454 + (y * ((2.0 * big_r) + y))) / (sqrt(_1454 + ((big_r + y) * (big_r + y))) + big_r);
+}
+
+uvec3 pcg3d(uvec3 v_in)
+{
+    uvec3 v = uvec3(0u);
+    v = (v_in * uvec3(1664525u)) + uvec3(1013904223u);
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v ^= (v >> uvec3(16u));
+    v.x += (v.y * v.z);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    return v;
+}
+
+vec3 hash33(ivec3 p)
+{
+    return vec3(pcg3d(uvec3(p & ivec3(4095))) >> uvec3(8u)) * 5.9604644775390625e-08;
+}
+
+float hash31(ivec3 p)
+{
+    return hash33(p).x;
+}
+
+float detail_weight(float dt)
+{
+    return 1.0 - smoothstep(80.0, 160.0, dt);
+}
+
+vec3 base_uvw(vec2 lean, float h, CloudParams p)
+{
+    return vec3((lean.x - p.drift.z) / 4096.0, h / 4096.0, (lean.y - p.drift.w) / 4096.0);
+}
+
+float coverage_exponent(float f, float kind)
+{
+    return mix(1.0, mix(1.0, 0.5, smoothstep(0.5, 1.0, kind)), clamp((f - 0.699999988079071044921875) / 0.100000001490116119384765625, 0.0, 1.0));
+}
+
+float cumuliform(float kind)
+{
+    return clamp((4.0 * kind) - 1.0, 0.0, 1.0);
+}
+
+vec4 gradient_quad(float kind)
+{
+    return mix(mix(vec4(0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125), vec4(0.0, 0.1624999940395355224609375, 0.87999999523162841796875, 0.980000019073486328125), vec4(clamp(kind * 2.0, 0.0, 1.0))), vec4(0.0, 0.100000001490116119384765625, 0.89999997615814208984375, 1.0), vec4(clamp((kind * 2.0) - 1.0, 0.0, 1.0)));
+}
+
+float height_gradient(float f, vec4 q)
+{
+    return clamp((f - q.x) / max(q.y - q.x, 9.9999997473787516355514526367188e-05), 0.0, 1.0) * (1.0 - clamp((f - q.z) / max(q.w - q.z, 9.9999997473787516355514526367188e-05), 0.0, 1.0));
+}
+
+float cloud_gradient(float f, float kind, float dome)
+{
+    return height_gradient(min(f / mix(1.0, mix(0.300000011920928955078125, 1.0, sqrt(dome)), clamp(kind * 4.0, 0.0, 1.0)), 1.0), gradient_quad(kind));
+}
+
+float billow_weight(float f)
+{
+    return smoothstep(0.0500000007450580596923828125, 0.25, f);
+}
+
+float noise_bound(float f, float shape, float lf)
+{
+    return mix((0.60000002384185791015625 * shape) + 0.4000000059604644775390625, ((0.5 * shape) + (0.300000011920928955078125 * lf)) + 0.20000000298023223876953125, billow_weight(f));
+}
+
+float cumulus_envelope(float f, float dome)
+{
+    float _1420 = mix(0.449999988079071044921875, 1.0, sqrt(dome));
+    return 1.0 - smoothstep(_1420 * 0.25, _1420, f);
+}
+
+float cumulus_profile(float f, float dome, float r, float cell, float cover)
+{
+    float _1813 = clamp(cover, 0.0, 1.0) * clamp(cover, 0.0, 1.0);
+    return (cumulus_envelope(f, dome) * r) * mix(0.75 * smoothstep(0.25, 0.64999997615814208984375, cell), 1.0, _1813 * _1813);
+}
+
+float coarse_shape(float h, vec2 xz, CloudParams p, texture3D base_tex_1, texture2D weather_tex_1, sampler smp)
+{
+    bool _1838 = false;
+    float cumulus = 0.0;
+    bool _1836 = false;
+    float stratiform = 0.0;
+    float _1849 = (h - p.layer.x) / (p.layer.y - p.layer.x);
+    if (!(_1849 < 0.0))
+    {
+        _1836 = _1849 > 1.0;
+    }
+    else
+    {
+        _1836 = true;
+    }
+    if (_1836)
+    {
+        return 0.0;
+    }
+    if (p.misc.y > 0.5)
+    {
+        _1838 = p.misc.y < 1.5;
+    }
+    else
+    {
+        _1838 = false;
+    }
+    if (_1838)
+    {
+        return 1.0;
+    }
+    vec4 _1880 = textureLod(sampler2D(weather_tex_1, smp), (xz - p.weather.xy) / vec2(p.weather.z), 0.0);
+    if (_1880.x <= 0.0)
+    {
+        return 0.0;
+    }
+    vec4 _1895 = textureLod(sampler3D(base_tex_1, smp), base_uvw(xz - ((p.drift_detail.zw * _1849) * 500.0), h, p), 0.0);
+    float _1903 = ((0.625 * _1895.y) + (0.25 * _1895.z)) + (0.125 * _1895.w);
+    float _1909 = clamp(((_1895.x + 1.0) - _1903) / (2.0 - _1903), 0.0, 1.0);
+    float _1912 = pow(_1880.x, coverage_exponent(_1849, p.layer.z));
+    float _1913 = cumuliform(p.layer.z);
+    if (_1913 < 1.0)
+    {
+        stratiform = (_1909 * cloud_gradient(_1849, p.layer.z, _1880.w)) * _1912;
+    }
+    if (_1913 > 0.0)
+    {
+        cumulus = max(noise_bound(_1849, _1909, _1903) - (1.0 - cumulus_profile(_1849, _1880.w, _1912, _1895.y, p.layer.w)), 0.0);
+    }
+    return mix(stratiform, cumulus, _1913);
+}
+
+float noise_composite(float f, float shape, float lf, float hf)
+{
+    return mix((0.60000002384185791015625 * shape) + (0.4000000059604644775390625 * (1.0 - hf)), ((0.5 * shape) + (0.300000011920928955078125 * lf)) + (0.20000000298023223876953125 * hf), billow_weight(f));
+}
+
+float value_erosion(float _noise, float d)
+{
+    if (d <= 0.0)
+    {
+        return 0.0;
+    }
+    return sqrt(clamp((_noise - (1.0 - d)) / d, 0.0, 1.0));
+}
+
+float cumulus_base(float f)
+{
+    return smoothstep(0.0, 0.0599999986588954925537109375, f);
+}
+
+float sigma_peak(float kind)
+{
+    return (kind <= 0.5) ? mix(0.0500000007450580596923828125, 0.085000000894069671630859375, kind * 2.0) : mix(0.085000000894069671630859375, 0.119999997317790985107421875, (kind - 0.5) * 2.0);
+}
+
+Medium cloud_medium(float h, vec2 xz, float detail, CloudParams p, texture3D base_tex_1, texture3D detail_tex_1, texture2D weather_tex_1, sampler smp)
+{
+    float stratiform = 0.0;
+    bool _1972 = false;
+    float cumulus = 0.0;
+    float raw_hf = 0.5;
+    Medium m = Medium(0.0, 0.0);
+    bool _1978 = false;
+    bool _1974 = false;
+    float _1988 = (h - p.layer.x) / (p.layer.y - p.layer.x);
+    if (!(_1988 < 0.0))
+    {
+        _1972 = _1988 > 1.0;
+    }
+    else
+    {
+        _1972 = true;
+    }
+    if (_1972)
+    {
+        return m;
+    }
+    if (p.misc.y > 0.5)
+    {
+        _1974 = p.misc.y < 1.5;
+    }
+    else
+    {
+        _1974 = false;
+    }
+    if (_1974)
+    {
+        m.sigma = p.misc.z;
+        return m;
+    }
+    vec4 _2023 = textureLod(sampler2D(weather_tex_1, smp), (xz - p.weather.xy) / vec2(p.weather.z), 0.0);
+    if (_2023.x <= 0.0)
+    {
+        return m;
+    }
+    vec2 _2035 = xz - ((p.drift_detail.zw * _1988) * 500.0);
+    vec4 _2038 = textureLod(sampler3D(base_tex_1, smp), base_uvw(_2035, h, p), 0.0);
+    float _2046 = ((0.625 * _2038.y) + (0.25 * _2038.z)) + (0.125 * _2038.w);
+    float _2052 = clamp(((_2038.x + 1.0) - _2046) / (2.0 - _2046), 0.0, 1.0);
+    float _2055 = pow(_2023.x, coverage_exponent(_1988, p.layer.z));
+    if (detail > 0.0)
+    {
+        vec4 _2072 = textureLod(sampler3D(detail_tex_1, smp), vec3((_2035.x - p.drift_detail.x) / 640.0, h / 640.0, (_2035.y - p.drift_detail.y) / 640.0), 0.0);
+        raw_hf = ((0.625 * _2072.x) + (0.25 * _2072.y)) + (0.125 * _2072.z);
+    }
+    float _2083 = cumuliform(p.layer.z);
+    if (_2083 < 1.0)
+    {
+        stratiform = clamp(((_2052 * cloud_gradient(_1988, p.layer.z, _2023.w)) - (1.0 - _2055)) / max(_2055, 9.9999997473787516355514526367188e-05), 0.0, 1.0) * _2055;
+        if (detail > 0.0)
+        {
+            _1978 = stratiform > 0.0;
+        }
+        else
+        {
+            _1978 = false;
+        }
+        if (_1978)
+        {
+            float _2111 = 0.20000000298023223876953125 * mix(raw_hf, 1.0 - raw_hf, clamp(10.0 * _1988, 0.0, 1.0));
+            stratiform = clamp((stratiform - _2111) / (1.0 - _2111), 0.0, 1.0);
+        }
+    }
+    if (_2083 > 0.0)
+    {
+        cumulus = value_erosion(noise_composite(_1988, _2052, _2046, mix(0.5, raw_hf, detail)), cumulus_profile(_1988, _2023.w, _2055, _2038.y, p.layer.w)) * cumulus_base(_1988);
+    }
+    m.sigma = sigma_peak(p.layer.z) * mix(stratiform, cumulus, _2083);
+    m.g = _2023.y;
+    return m;
+}
+
+Medium medium_at(float h, vec2 xz, float detail)
+{
+    return cloud_medium(h, xz, detail, params_1._m0, base_tex, detail_tex, weather_tex, smp_repeat);
+}
+
+float light_optical_depth(vec3 off, vec3 l, vec3 cam)
+{
+    uint j = 0u;
+    float tau = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _2440 = normalize(cross(l, mix(vec3(0.0, 1.0, 0.0), vec3(1.0, 0.0, 0.0), bvec3(abs(l.y) > 0.9900000095367431640625))));
+    vec3 _2441 = cross(l, _2440);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j < 6u))
+        {
+            break;
+        }
+        float _2466 = 2.3999631404876708984375 * float(j + 1u);
+        vec3 _2482 = (off + (l * _2421[j])) + (((_2440 * cos(_2466)) + (_2441 * sin(_2466))) * (0.100000001490116119384765625 * _2421[j]));
+        Medium _2493 = medium_at(altitude(_2482.xz, cam.y + _2482.y, params_1._m0.camera.w), cam.xz + _2482.xz, 0.0);
+        tau += (((1.0 + _2493.g) * _2493.sigma) * _2426[j]);
+        j++;
+        continue;
+    }
+    return tau;
+}
+
+float below_optical_depth(vec3 off, vec3 l, vec3 cam)
+{
+    vec3 _2553 = off - (l * 300.0);
+    Medium _2564 = medium_at(altitude(_2553.xz, cam.y + _2553.y, params_1._m0.camera.w), cam.xz + _2553.xz, 0.0);
+    return (((1.0 + _2564.g) * _2564.sigma) * 2.0) * 300.0;
+}
+
+Integrated integrate(vec3 cam, vec3 dir, float t0, float t1, float jitter, vec3 sky_e, uint steps)
+{
+    bool _2899 = false;
+    uint empty = 0u;
+    float depth_weight = 0.0;
+    vec3 radiance = vec3(0.0);
+    Medium m = Medium(0.0, 0.0);
+    float resume = 0.0;
+    float t = 0.0;
+    float transmittance = 1.0;
+    vec3 scatter = vec3(0.0);
+    uint it = 0u;
+    bool coarse = true;
+    float depth_sum = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    float _2915 = float(steps);
+    float _2922 = max(clamp((t1 - t0) / _2915, 25.0, 400.0), (t1 - t0) / (1.5 * _2915));
+    float _2923 = dot(dir, params_1._m0.light.xyz);
+    float _2924 = detail_weight(_2922);
+    float _2927 = clamp(0.5 - (0.5 * _2923), 0.0, 1.0);
+    t = t0 + (_2922 * jitter);
+    resume = t;
+    uint _2931 = steps * 3u;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(it < _2931))
+        {
+            break;
+        }
+        if (!(t >= t1))
+        {
+            _2899 = transmittance < 0.00999999977648258209228515625;
+        }
+        else
+        {
+            _2899 = true;
+        }
+        if (_2899)
+        {
+            break;
+        }
+        float _2964 = t;
+        vec3 _2965 = dir * _2964;
+        float _2970 = altitude(_2965.xz, cam.y + _2965.y, params_1._m0.camera.w);
+        vec2 _2973 = cam.xz + _2965.xz;
+        if (coarse)
+        {
+            if (coarse_shape(_2970, _2973, params_1._m0, base_tex, weather_tex, smp_repeat) > 0.0)
+            {
+                coarse = false;
+                empty = 0u;
+                t = max(t - (2.0 * _2922), resume);
+            }
+            else
+            {
+                t += (2.0 * _2922);
+            }
+            uint _3096 = it;
+            it = _3096 + 1u;
+            continue;
+        }
+        m = medium_at(_2970, _2973, _2924);
+        m.sigma *= (1.0 - smoothstep(16000.0, 32000.0, t));
+        if (m.sigma <= 0.0)
+        {
+            empty++;
+            if (empty >= 10u)
+            {
+                coarse = true;
+                resume = t + _2922;
+            }
+            t += _2922;
+            uint _3096 = it;
+            it = _3096 + 1u;
+            continue;
+        }
+        empty = 0u;
+        float _3023 = exp((-m.sigma) * clamp(t1 - (t - (_2922 * jitter)), 0.0, _2922));
+        float _3035 = (dot(_2965.xz, params_1._m0.light.xyz.xz) + (((params_1._m0.camera.w + cam.y) + _2965.y) * params_1._m0.light.xyz.y)) / (params_1._m0.camera.w + _2970);
+        scatter = cloud_scatter(light_at(transmittance_lut, smp_clamp, _2970, _3035, params_1._m0), light_optical_depth(_2965, params_1._m0.light.xyz, cam), below_optical_depth(_2965, params_1._m0.light.xyz, cam), _3035, _2923, _2927, ambient_light(sky_e, params_1._m0.light_e.w * (0.20000000298023223876953125 + (0.800000011920928955078125 * ((_2970 - params_1._m0.layer.x) / (params_1._m0.layer.y - params_1._m0.layer.x))))));
+        if (params_1._m0.flash.w > 0.0)
+        {
+            float _3060 = length((cam + _2965) - params_1._m0.flash.xyz);
+            scatter += vec3((params_1._m0.flash.w / (12.56637096405029296875 * max(_3060 * _3060, 2500.0))) * exp(((-0.5) * m.sigma) * min(_3060, 150.0)));
+        }
+        radiance += ((scatter * transmittance) * (1.0 - _3023));
+        depth_sum += (transmittance * t);
+        depth_weight += transmittance;
+        transmittance *= _3023;
+        t += _2922;
+        uint _3096 = it;
+        it = _3096 + 1u;
+        continue;
+    }
+    if (transmittance < 0.00999999977648258209228515625)
+    {
+        radiance /= vec3(1.0 - transmittance);
+        transmittance = 0.0;
+    }
+    return Integrated(radiance, transmittance, depth_sum, depth_weight);
+}
+
+vec4 finish_ray(Integrated r, Aerial air, vec4 veil)
+{
+    float _3123 = smoothstep(20000.0, 32000.0, r.depth_sum / r.depth_weight);
+    float _3138 = 1.0 - ((1.0 - _3123) * (1.0 - r.transmittance));
+    return vec4((((r.radiance * air.transmittance) + (air.in_scatter * (1.0 - r.transmittance))) * (1.0 - _3123)) + (veil.xyz * _3138), _3138 * veil.w);
+}
+
+void main()
+{
+    bool _3246 = false;
+    uint j = 0u;
+    bool hidden = true;
+    bool _3248 = false;
+    bool _3242 = false;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, params_1._m0.sizes.zw)))
+    {
+        return;
+    }
+    uvec2 _3272 = min(((gl_GlobalInvocationID.xy * uvec2(params_1._m0.counts.z)) + slot_offset(params_1._m0.counts.x, params_1._m0.counts.z)), (params_1._m0.sizes.xy - uvec2(1u)));
+    vec2 _3276 = (vec2(_3272) + vec2(0.5)) / vec2(params_1._m0.sizes.xy);
+    bool _3280 = is_orthographic(view_1._m0.clip_from_view);
+    ViewRay _3292 = view_ray(_3276, view_1._m0.world_from_clip, view_1._m0.world_position, _3280, params_1._m0.camera.xyz, params_1._m0.units.x);
+    vec3 _3293 = _3292.origin;
+    vec3 _3294 = _3292.dir;
+    float _3298 = params_1._m0.camera.w + _3293.y;
+    vec2 _3304 = shell_range(_3298, _3294.y, params_1._m0.layer.x, params_1._m0.layer.y, params_1._m0.camera.w);
+    float _3305 = _3304.x;
+    float _3307 = min(_3304.y, 32000.0);
+    if (_3307 <= _3305)
+    {
+        imageStore(march_out, ivec2(gl_GlobalInvocationID.xy), exposed(far_veil(_3294, _3304, _3298, aerial_perspective(_3276, _3294, veil_depth(_3304), _3298), sky_irradiance())));
+        return;
+    }
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (j < params_1._m0.counts.z)
+        {
+            _3242 = hidden;
+        }
+        else
+        {
+            _3242 = false;
+        }
+        if (!_3242)
+        {
+            break;
+        }
+        uint i = 0u;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (i < params_1._m0.counts.z)
+            {
+                _3246 = hidden;
+            }
+            else
+            {
+                _3246 = false;
+            }
+            if (!_3246)
+            {
+                break;
+            }
+            uvec2 _3378 = min(((gl_GlobalInvocationID.xy * uvec2(params_1._m0.counts.z)) + uvec2(i, j)), (params_1._m0.sizes.xy - uvec2(1u)));
+            vec2 _3382 = (vec2(_3378) + vec2(0.5)) / vec2(params_1._m0.sizes.xy);
+            ViewRay _3395 = view_ray(_3382, view_1._m0.world_from_clip, view_1._m0.world_position, _3280, params_1._m0.camera.xyz, params_1._m0.units.x);
+            if (scene_distance(_3382, texelFetch(depth_tex, ivec2(_3378), 0).x, view_1._m0.world_from_clip, _3395, params_1._m0.units.x) >= shell_range(params_1._m0.camera.w + _3395.origin.y, _3395.dir.y, params_1._m0.layer.x, params_1._m0.layer.y, params_1._m0.camera.w).x)
+            {
+                hidden = false;
+            }
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    if (hidden)
+    {
+        _3248 = params_1._m0.misc.y < 0.5;
+    }
+    else
+    {
+        _3248 = false;
+    }
+    if (_3248)
+    {
+        imageStore(march_out, ivec2(gl_GlobalInvocationID.xy), vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    if (params_1._m0.misc.y > 1.5)
+    {
+        vec3 _3435 = _3294 * _3305;
+        float _3440 = altitude(_3435.xz, _3293.y + _3435.y, params_1._m0.camera.w);
+        imageStore(march_out, ivec2(gl_GlobalInvocationID.xy), vec4(light_at(transmittance_lut, smp_clamp, _3440, (dot(_3435.xz, params_1._m0.light.xyz.xz) + (((params_1._m0.camera.w + _3293.y) + _3435.y) * params_1._m0.light.xyz.y)) / (params_1._m0.camera.w + _3440), params_1._m0) / max(params_1._m0.light_e.xyz, vec3(9.9999999747524270787835121154785e-07)), 1.0));
+        return;
+    }
+    vec3 _3470 = sky_irradiance();
+    Integrated _3473 = integrate(_3293, _3294, _3305, _3307, hash31(ivec3(int(_3272.x), int(_3272.y), int(params_1._m0.counts.x))), _3470, params_1._m0.counts.y);
+    vec4 _3476 = far_veil(_3294, _3304, _3298, aerial_perspective(_3276, _3294, veil_depth(_3304), _3298), _3470);
+    if (_3473.depth_weight <= 0.0)
+    {
+        imageStore(march_out, ivec2(gl_GlobalInvocationID.xy), exposed(_3476));
+        return;
+    }
+    imageStore(march_out, ivec2(gl_GlobalInvocationID.xy), exposed(finish_ray(_3473, aerial_perspective(_3276, _3294, _3473.depth_sum / _3473.depth_weight, _3298), _3476)));
+}
+

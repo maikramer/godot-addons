@@ -1,0 +1,3 @@
+.build/
+.godot/
+addons/godot_grass/bin/*.so

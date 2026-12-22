@@ -1,0 +1,218 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct TrailParams
+{
+    TerrainParams terrain;
+    ivec2 origin;
+    ivec2 prev_origin;
+    uvec4 counts;
+    vec4 sim;
+    vec4 ground;
+    uvec4 mode;
+    vec4 press;
+};
+
+struct ImprintGpu
+{
+    vec4 segment;
+    vec4 shape;
+    vec4 load;
+    vec4 tile;
+};
+
+struct Ground
+{
+    float snow_m;
+    float snow_density;
+    float sediment_m;
+    float slope_deg;
+    float wetness;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    TrailParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer state_a
+{
+    vec2 _m0[];
+} state_a_1;
+
+layout(set = 0, binding = 9, std430) buffer readback
+{
+    float _m0[];
+} readback_1;
+
+int size()
+{
+    return int(params_1._m0.counts.x);
+}
+
+int naga_div(int lhs, int rhs)
+{
+    return lhs / (((rhs == 0) || ((lhs == int(0x80000000)) && (rhs == (-1)))) ? 1 : rhs);
+}
+
+void main()
+{
+    float deepest = 0.0;
+    int y = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    int _2667 = int(max(params_1._m0.mode.y, 1u));
+    int _2669 = naga_div(size(), _2667);
+    ivec2 _2671 = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(_2671, ivec2(_2669))))
+    {
+        return;
+    }
+    if (all(equal(_2671, ivec2(0))))
+    {
+        readback_1._m0[0u] = float(params_1._m0.origin.x);
+        readback_1._m0[1u] = float(params_1._m0.origin.y);
+        readback_1._m0[2u] = float(_2669);
+        readback_1._m0[3u] = float(_2667);
+    }
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(y < _2667))
+        {
+            break;
+        }
+        int x = 0;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(x < _2667))
+            {
+                break;
+            }
+            ivec2 _2742 = (_2671 * ivec2(_2667)) + ivec2(x, y);
+            deepest = min(deepest, state_a_1._m0[uint((_2742.y * size()) + _2742.x)].x);
+            x++;
+            continue;
+        }
+        y++;
+        continue;
+    }
+    readback_1._m0[4u + uint((_2671.y * _2669) + _2671.x)] = deepest;
+}
+

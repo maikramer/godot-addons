@@ -1,0 +1,182 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct Gust
+{
+    vec4 a;
+    vec4 b;
+};
+
+struct Params
+{
+    uvec4 size;
+    ivec4 origin;
+    ivec4 prev_origin;
+    vec4 wind;
+    vec4 forcing;
+    vec4 misc;
+    vec4 noise_offset;
+    TerrainParams terrain;
+    Gust gusts[16];
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    Params _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) readonly buffer vel_in
+{
+    vec4 _m0[];
+} vel_in_1;
+
+layout(set = 0, binding = 2, std430) buffer vel_out
+{
+    vec4 _m0[];
+} vel_out_1;
+
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image3D field;
+
+ivec3 dims()
+{
+    return ivec3(params_1._m0.size.xyz);
+}
+
+ivec3 naga_mod(ivec3 lhs, ivec3 rhs)
+{
+    bvec3 _962 = equal(rhs, ivec3(0));
+    bvec3 _967 = equal(lhs, ivec3(int(0x80000000)));
+    bvec3 _968 = equal(rhs, ivec3(-1));
+    bvec3 _969 = bvec3(_967.x && _968.x, _967.y && _968.y, _967.z && _968.z);
+    ivec3 _972 = mix(rhs, ivec3(1), bvec3(_962.x || _969.x, _962.y || _969.y, _962.z || _969.z));
+    return lhs - ((lhs / _972) * _972);
+}
+
+uint slot(ivec3 w)
+{
+    ivec3 _2395 = dims();
+    ivec3 _2398 = naga_mod(naga_mod(w, _2395) + _2395, _2395);
+    return uint(_2398.x + (_2395.x * (_2398.y + (_2395.y * _2398.z))));
+}
+
+void main()
+{
+    if (any(greaterThanEqual(gl_GlobalInvocationID, params_1._m0.size.xyz)))
+    {
+        return;
+    }
+    ivec3 _2718 = params_1._m0.origin.xyz + ivec3(gl_GlobalInvocationID);
+    ivec3 _2719 = dims();
+    uint _2723 = slot(_2718);
+    vec4 _2725 = vel_in_1._m0[_2723];
+    vel_out_1._m0[_2723] = _2725;
+    imageStore(field, naga_mod(naga_mod(_2718, _2719) + _2719, _2719), _2725);
+}
+

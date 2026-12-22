@@ -1,0 +1,5 @@
+.build/
+.godot/
+addons/godot_fauna/bin/*.so
+*.tmp
+__pycache__/

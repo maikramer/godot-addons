@@ -1,0 +1,264 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct View
+{
+    mat4 world_from_clip;
+    mat4 clip_from_view;
+    vec3 world_position;
+    float exposure;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+struct PreviousView
+{
+    mat4 view_from_world;
+    mat4 clip_from_world;
+    mat4 unjittered_clip_from_world;
+    mat4 clip_from_view;
+    mat4 world_from_clip;
+    mat4 view_from_clip;
+};
+
+const uvec2 _534[4] = uvec2[](uvec2(0u), uvec2(1u), uvec2(1u, 0u), uvec2(0u, 1u));
+const uvec2 _549[16] = uvec2[](uvec2(0u), uvec2(2u), uvec2(2u, 0u), uvec2(0u, 2u), uvec2(1u), uvec2(3u), uvec2(3u, 1u), uvec2(1u, 3u), uvec2(1u, 0u), uvec2(3u, 2u), uvec2(3u, 0u), uvec2(1u, 2u), uvec2(0u, 1u), uvec2(2u, 3u), uvec2(2u, 1u), uvec2(0u, 3u));
+
+layout(set = 0, binding = 0, std140) uniform view
+{
+    View _m0;
+} view_1;
+
+layout(set = 0, binding = 1, std140) uniform previous
+{
+    PreviousView _m0;
+} previous_1;
+
+layout(set = 0, binding = 2, std140) uniform params
+{
+    CloudParams _m0;
+} params_1;
+
+layout(set = 0, binding = 3) uniform texture2D march_tex;
+layout(set = 0, binding = 4) uniform texture2D history_in;
+layout(set = 0, binding = 5) uniform sampler smp;
+layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D history_out;
+
+uvec2 naga_div(uvec2 lhs, uvec2 rhs)
+{
+    return lhs / mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+uvec2 naga_mod(uvec2 lhs, uvec2 rhs)
+{
+    return lhs % mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+uint naga_mod(uint lhs, uint rhs)
+{
+    return lhs % ((rhs == 0u) ? 1u : rhs);
+}
+
+uvec2 slot_offset(uint frame, uint k)
+{
+    if (k == 4u)
+    {
+        return _549[naga_mod(frame, 16u)];
+    }
+    if (k == 2u)
+    {
+        return _534[naga_mod(frame, 4u)];
+    }
+    return uvec2(0u);
+}
+
+bool is_orthographic(mat4 clip_from_view)
+{
+    return clip_from_view[3].w == 1.0;
+}
+
+ViewRay view_ray(vec2 uv, mat4 world_from_clip, vec3 cam, bool orthographic, vec3 focus, float units)
+{
+    vec2 _453 = vec2((uv.x * 2.0) - 1.0, 1.0 - (uv.y * 2.0));
+    vec4 _455 = world_from_clip * vec4(_453, 1.0, 1.0);
+    vec3 _461 = (_455.xyz / vec3(_455.w)) / vec3(units);
+    if (orthographic)
+    {
+        vec4 _465 = world_from_clip * vec4(_453, 0.5, 1.0);
+        vec3 _473 = normalize(((_465.xyz / vec3(_465.w)) / vec3(units)) - _461);
+        return ViewRay(_461 + (_473 * dot(focus - _461, _473)), _473);
+    }
+    vec3 _480 = cam / vec3(units);
+    return ViewRay(_480, normalize(_461 - _480));
+}
+
+vec2 sphere_roots(float o_r, float mu, float r)
+{
+    float t2 = 0.0;
+    float _275 = o_r * mu;
+    float _278 = (o_r - r) * (o_r + r);
+    float _280 = (_275 * _275) - _278;
+    if (_280 < 0.0)
+    {
+        return vec2(1.0, -1.0);
+    }
+    float _284 = sqrt(_280);
+    float _289 = -(_275 + ((_275 >= 0.0) ? _284 : (-_284)));
+    if (abs(_289) > 9.9999999747524270787835121154785e-07)
+    {
+        t2 = _278 / _289;
+    }
+    return vec2(min(_289, t2), max(_289, t2));
+}
+
+vec2 shell_range(float o_r, float mu, float h_b, float h_t, float big_r)
+{
+    vec2 _311 = sphere_roots(o_r, mu, big_r + h_t);
+    if (_311.y <= 0.0)
+    {
+        return vec2(0.0);
+    }
+    float _317 = max(_311.x, 0.0);
+    float _318 = _311.y;
+    vec2 _320 = sphere_roots(o_r, mu, big_r + h_b);
+    if (_320.x > _320.y)
+    {
+        return vec2(_317, _318);
+    }
+    float _328 = min(_318, _320.x);
+    if (_328 > _317)
+    {
+        return vec2(_317, _328);
+    }
+    return vec2(max(_317, _320.y), _318);
+}
+
+void main()
+{
+    int j = -1;
+    vec4 history = vec4(0.0);
+    vec4 resolved = vec4(0.0);
+    vec4 hi = vec4(0.0);
+    bool _1158 = false;
+    vec4 lo = vec4(0.0);
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, params_1._m0.sizes.xy)))
+    {
+        return;
+    }
+    ivec2 _1187 = ivec2(params_1._m0.sizes.zw);
+    ivec2 _1197 = min(ivec2(naga_div(gl_GlobalInvocationID.xy, uvec2(params_1._m0.counts.z))), (_1187 - ivec2(1)));
+    vec4 _1198 = texelFetch(march_tex, _1197, 0);
+    if (params_1._m0.misc.w > 0.5)
+    {
+        imageStore(history_out, ivec2(gl_GlobalInvocationID.xy), _1198);
+        return;
+    }
+    ViewRay _1237 = view_ray((vec2(gl_GlobalInvocationID.xy) + vec2(0.5)) / vec2(params_1._m0.sizes.xy), view_1._m0.world_from_clip, view_1._m0.world_position, is_orthographic(view_1._m0.clip_from_view), params_1._m0.camera.xyz, params_1._m0.units.x);
+    vec3 _1238 = _1237.origin;
+    vec3 _1239 = _1237.dir;
+    vec2 _1249 = shell_range(params_1._m0.camera.w + _1238.y, _1239.y, params_1._m0.layer.x, params_1._m0.layer.y, params_1._m0.camera.w);
+    if (_1249.y <= _1249.x)
+    {
+        imageStore(history_out, ivec2(gl_GlobalInvocationID.xy), vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    vec4 _1266 = previous_1._m0.clip_from_world * vec4((_1238 + (_1239 * _1249.x)) * params_1._m0.units.x, 1.0);
+    vec2 _1270 = _1266.xy / vec2(_1266.w);
+    if (!(_1266.w <= 0.0))
+    {
+        _1158 = any(greaterThan(abs(_1270), vec2(1.0)));
+    }
+    else
+    {
+        _1158 = true;
+    }
+    if (_1158)
+    {
+        imageStore(history_out, ivec2(gl_GlobalInvocationID.xy), _1198);
+        return;
+    }
+    history = textureLod(sampler2D(history_in, smp), vec2((_1270.x * 0.5) + 0.5, 0.5 - (_1270.y * 0.5)), 0.0);
+    history = vec4(history.xyz * params_1._m0.misc.x, history.w);
+    lo = _1198;
+    hi = _1198;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(j <= 1))
+        {
+            break;
+        }
+        int i = -1;
+        for (;;)
+        {
+            if (all(equal(uvec2(0u), loop_bound_1)))
+            {
+                break;
+            }
+            loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+            if (!(i <= 1))
+            {
+                break;
+            }
+            vec4 _1353 = texelFetch(march_tex, min(max((_1197 + ivec2(i, j)), ivec2(0)), (_1187 - ivec2(1))), 0);
+            lo = min(lo, _1353);
+            hi = max(hi, _1353);
+            i++;
+            continue;
+        }
+        j++;
+        continue;
+    }
+    resolved = clamp(history, lo, hi);
+    if (all(equal(naga_mod(gl_GlobalInvocationID.xy, uvec2(params_1._m0.counts.z)), slot_offset(params_1._m0.counts.x, params_1._m0.counts.z))))
+    {
+        resolved = mix(resolved, _1198, vec4(0.3499999940395355224609375));
+    }
+    imageStore(history_out, ivec2(gl_GlobalInvocationID.xy), resolved);
+}
+

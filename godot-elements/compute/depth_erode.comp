@@ -1,0 +1,266 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct HydroParams
+{
+    GridParams grid;
+    vec4 sim;
+    vec4 weather;
+    vec4 misc;
+    uvec4 flags;
+    vec4 erosion;
+    vec4 thermal;
+    vec4 extra;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    HydroParams _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer bedrock
+{
+    float _m0[];
+} bedrock_1;
+
+layout(set = 0, binding = 2, std430) buffer sediment
+{
+    float _m0[];
+} sediment_1;
+
+layout(set = 0, binding = 3, std430) buffer water
+{
+    float _m0[];
+} water_1;
+
+layout(set = 0, binding = 4, std430) buffer source_map
+{
+    vec2 _m0[];
+} source_map_1;
+
+layout(set = 0, binding = 5, std430) buffer flux
+{
+    vec4 _m0[];
+} flux_1;
+
+layout(set = 0, binding = 6, std430) buffer velocity
+{
+    vec2 _m0[];
+} velocity_1;
+
+layout(set = 0, binding = 7, std430) buffer suspended
+{
+    float _m0[];
+} suspended_1;
+
+layout(set = 0, binding = 8, std430) buffer transport
+{
+    vec2 _m0[];
+} transport_1;
+
+float snow_fraction_at(float t_c, float possible)
+{
+    return clamp((2.0 - t_c) / 3.0, 0.0, 1.0) * possible;
+}
+
+float depth_after_sources(uint k, float surface)
+{
+    float rain = 0.0;
+    float liquid = 1.0;
+    if (params_1._m0.weather.x > 0.0)
+    {
+        if (params_1._m0.misc.z < 0.5)
+        {
+            liquid = 1.0 - snow_fraction_at(params_1._m0.weather.w + (params_1._m0.misc.x * (surface + params_1._m0.weather.z)), params_1._m0.misc.w);
+        }
+        rain = (params_1._m0.weather.x * source_map_1._m0[k].y) * liquid;
+    }
+    return max(0.0, ((water_1._m0[k] + (params_1._m0.sim.x * source_map_1._m0[k].x)) + rain) - params_1._m0.weather.y);
+}
+
+bool in_grid(ivec2 c)
+{
+    bool _161 = false;
+    bool _163 = false;
+    bool _165 = false;
+    ivec2 _172 = ivec2(params_1._m0.grid.size);
+    if (c.x >= 0)
+    {
+        _161 = c.y >= 0;
+    }
+    else
+    {
+        _161 = false;
+    }
+    if (_161)
+    {
+        _163 = c.x < _172.x;
+    }
+    else
+    {
+        _163 = false;
+    }
+    if (_163)
+    {
+        _165 = c.y < _172.y;
+    }
+    else
+    {
+        _165 = false;
+    }
+    return _165;
+}
+
+uint cell_index(ivec2 c)
+{
+    return (uint(c.y) * params_1._m0.grid.size.x) + uint(c.x);
+}
+
+vec3 exchange(float b, float sed, float s, float capacity)
+{
+    float layer = 0.0;
+    float applied = 0.0;
+    float bed = 0.0;
+    float load = 0.0;
+    bed = b;
+    layer = sed;
+    load = s;
+    if (capacity > load)
+    {
+        float _310 = params_1._m0.erosion.z * (capacity - load);
+        float _311 = layer;
+        float _312 = min(_310, _311);
+        float _314 = layer - _312;
+        applied = layer - _314;
+        layer = _314;
+        if (_312 < _310)
+        {
+            float _322 = bed - (_310 - _312);
+            applied += (bed - _322);
+            bed = _322;
+        }
+        load += applied;
+    }
+    else
+    {
+        float _335 = layer;
+        float _336 = _335 + (params_1._m0.erosion.w * (load - capacity));
+        float _337 = layer;
+        layer = _336;
+        load -= (_336 - _337);
+    }
+    return vec3(bed, layer, load);
+}
+
+void main()
+{
+    float bed = 0.0;
+    vec4 fin = vec4(0.0);
+    float load = 0.0;
+    vec2 vel = vec2(0.0);
+    bool _366 = false;
+    float layer = 0.0;
+    float sediment_in = 0.0;
+    if (!(gl_GlobalInvocationID.x >= params_1._m0.grid.size.x))
+    {
+        _366 = gl_GlobalInvocationID.y >= params_1._m0.grid.size.y;
+    }
+    else
+    {
+        _366 = true;
+    }
+    if (_366)
+    {
+        return;
+    }
+    ivec2 _395 = ivec2(gl_GlobalInvocationID.xy);
+    uint _400 = (gl_GlobalInvocationID.y * params_1._m0.grid.size.x) + gl_GlobalInvocationID.x;
+    float _410 = depth_after_sources(_400, bedrock_1._m0[_400] + sediment_1._m0[_400]);
+    float _420 = ((flux_1._m0[_400].x + flux_1._m0[_400].y) + flux_1._m0[_400].z) + flux_1._m0[_400].w;
+    ivec2 _421 = _395 + ivec2(-1, 0);
+    ivec2 _422 = _395 + ivec2(1, 0);
+    ivec2 _423 = _395 + ivec2(0, -1);
+    ivec2 _424 = _395 + ivec2(0, 1);
+    if (in_grid(_421))
+    {
+        uint _428 = cell_index(_421);
+        fin.x = flux_1._m0[_428].y;
+        sediment_in += (fin.x * transport_1._m0[_428].y);
+    }
+    if (in_grid(_422))
+    {
+        uint _442 = cell_index(_422);
+        fin.y = flux_1._m0[_442].x;
+        sediment_in += (fin.y * transport_1._m0[_442].y);
+    }
+    if (in_grid(_423))
+    {
+        uint _456 = cell_index(_423);
+        fin.z = flux_1._m0[_456].w;
+        sediment_in += (fin.z * transport_1._m0[_456].y);
+    }
+    if (in_grid(_424))
+    {
+        uint _470 = cell_index(_424);
+        fin.w = flux_1._m0[_470].z;
+        sediment_in += (fin.w * transport_1._m0[_470].y);
+    }
+    float _497 = max(0.0, _410 + ((params_1._m0.sim.x / (params_1._m0.grid.cell * params_1._m0.grid.cell)) * ((((fin.x + fin.y) + fin.z) + fin.w) - _420)));
+    float _499 = 0.5 * (_410 + _497);
+    if (_499 >= params_1._m0.sim.w)
+    {
+        vel = (vec2(((fin.x - flux_1._m0[_400].x) + flux_1._m0[_400].y) - fin.y, ((fin.z - flux_1._m0[_400].z) + flux_1._m0[_400].w) - fin.w) * 0.5) / vec2(params_1._m0.grid.cell * _499);
+        float _529 = length(vel);
+        if (_529 > params_1._m0.misc.y)
+        {
+            vel *= (params_1._m0.misc.y / _529);
+        }
+    }
+    bed = bedrock_1._m0[_400];
+    layer = sediment_1._m0[_400];
+    load = suspended_1._m0[_400];
+    if (params_1._m0.flags.y == 1u)
+    {
+        load = max(0.0, load + ((params_1._m0.sim.x / (params_1._m0.grid.cell * params_1._m0.grid.cell)) * (sediment_in - (transport_1._m0[_400].y * _420))));
+        if (_497 <= params_1._m0.sim.w)
+        {
+            float _566 = load;
+            float _567 = layer + _566;
+            load -= (_567 - layer);
+            layer = _567;
+        }
+        else
+        {
+            vec3 _586 = exchange(bed, layer, load, (params_1._m0.erosion.x * max(transport_1._m0[_400].x, params_1._m0.erosion.y)) * length(vel));
+            bed = _586.x;
+            layer = _586.y;
+            load = _586.z;
+        }
+    }
+    water_1._m0[_400] = _497;
+    velocity_1._m0[_400] = vel;
+    suspended_1._m0[_400] = load;
+    bedrock_1._m0[_400] = bed;
+    sediment_1._m0[_400] = layer;
+}
+

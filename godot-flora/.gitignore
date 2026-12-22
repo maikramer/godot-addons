@@ -1,0 +1,6 @@
+.godot/
+.build/
+bin/*.so
+*.tmp
+__pycache__/
+addons/godot_flora/bin/*.so

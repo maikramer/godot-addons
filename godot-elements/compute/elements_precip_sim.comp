@@ -1,0 +1,610 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+struct GridParams
+{
+    vec2 origin;
+    float cell;
+    float _pad;
+    uvec2 size;
+    uvec2 _pad2;
+};
+
+struct GridTaps
+{
+    uint i00;
+    uint i10;
+    uint i01;
+    uint i11;
+    vec2 w;
+    bool inside;
+};
+
+struct Cell2
+{
+    float _distance;
+    vec2 point;
+    float factor;
+};
+
+struct Cell3
+{
+    float _distance;
+    vec3 point;
+    float factor;
+    float factor2;
+};
+
+struct TerrainParams
+{
+    GridParams grid;
+    vec4 misc;
+};
+
+struct GroundDetail
+{
+    float albedo;
+    vec3 grad;
+    float present;
+    float coarse;
+    float fine;
+};
+
+struct ScaleDetail
+{
+    float sum;
+    float norm;
+    vec3 grad;
+    float present;
+};
+
+struct BedValue
+{
+    vec3 tone;
+    float mask;
+    float present;
+};
+
+struct RockMaterial
+{
+    vec3 tint;
+    vec3 grad;
+    float present;
+    float sky;
+};
+
+struct RockBlocks
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+    float present;
+};
+
+struct RockBlockScale
+{
+    vec3 tone;
+    float joint;
+    vec3 grad;
+    float inside;
+};
+
+struct Scree
+{
+    float tint;
+    vec2 grad;
+    float coverage;
+    float present;
+    float contact;
+};
+
+struct ScreeScale
+{
+    float inside;
+    vec2 grad;
+    float tint;
+    float contact;
+};
+
+struct WindFieldParams
+{
+    vec4 origin;
+    vec4 extent;
+    vec4 prevailing;
+    vec4 units;
+};
+
+struct Particle
+{
+    vec3 pos;
+    uint kind;
+    vec3 vel;
+    float life;
+};
+
+struct Blocker
+{
+    vec4 rot[3];
+    vec3 centre;
+    vec3 extent;
+};
+
+struct SplashRing
+{
+    uint counter;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    vec4 ring[4096];
+};
+
+struct Params
+{
+    vec4 camera;
+    vec4 motion;
+    uvec4 counts;
+    vec4 rain;
+    vec4 snow;
+    vec4 dust;
+    uvec4 dust_counts;
+    WindFieldParams wind;
+    TerrainParams terrain;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    Params _m0;
+} params_1;
+
+layout(set = 0, binding = 1, std430) buffer particles
+{
+    Particle _m0[];
+} particles_1;
+
+layout(set = 0, binding = 2, std430) buffer splashes
+{
+    SplashRing _m0;
+} splashes_1;
+
+layout(set = 0, binding = 3, std430) readonly buffer blockers
+{
+    Blocker _m0[];
+} blockers_1;
+
+layout(set = 0, binding = 6, std430) readonly buffer terrain_cells
+{
+    vec4 _m0[];
+} terrain_cells_1;
+
+layout(set = 0, binding = 4) uniform texture3D wind_field;
+layout(set = 0, binding = 5) uniform sampler wind_sampler;
+
+shared Blocker tile[64];
+
+uvec4 pcg4d(uvec4 v_in)
+{
+    uvec4 v = uvec4(0u);
+    v = (v_in * uvec4(1664525u)) + uvec4(1013904223u);
+    v.x += (v.y * v.w);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v.w += (v.y * v.z);
+    v ^= (v >> uvec4(16u));
+    v.x += (v.y * v.w);
+    v.y += (v.z * v.x);
+    v.z += (v.x * v.y);
+    v.w += (v.y * v.z);
+    return v;
+}
+
+vec4 particle_rand(uint index, uint epoch, uint salt)
+{
+    return (vec4(pcg4d(uvec4(index, epoch, salt, 2654435769u)) >> uvec4(8u)) + vec4(0.5)) * 5.9604644775390625e-08;
+}
+
+bool terrain_live(TerrainParams params_2)
+{
+    return params_2.misc.z > 0.5;
+}
+
+uint grid_index(GridParams params_2, ivec2 c)
+{
+    uvec2 _165 = uvec2(min(max(c, ivec2(0)), (ivec2(params_2.size) - ivec2(1))));
+    return (_165.y * params_2.size.x) + _165.x;
+}
+
+GridTaps grid_taps(GridParams params_2, vec2 p)
+{
+    GridTaps t = GridTaps(0u, 0u, 0u, 0u, vec2(0.0), false);
+    bool _187 = false;
+    vec2 _196 = ((p - params_2.origin) / vec2(params_2.cell)) - vec2(0.5);
+    ivec2 _203 = ivec2(clamp(floor(_196), vec2(-2147483648.0), vec2(2147483520.0)));
+    t.i00 = grid_index(params_2, _203);
+    t.i10 = grid_index(params_2, _203 + ivec2(1, 0));
+    t.i01 = grid_index(params_2, _203 + ivec2(0, 1));
+    t.i11 = grid_index(params_2, _203 + ivec2(1));
+    t.w = _196 - floor(_196);
+    vec2 _225 = p - params_2.origin;
+    if (all(greaterThanEqual(_225, vec2(0.0))))
+    {
+        _187 = all(lessThanEqual(_225, vec2(params_2.size) * params_2.cell));
+    }
+    else
+    {
+        _187 = false;
+    }
+    t.inside = _187;
+    return t;
+}
+
+float ground_at(vec2 xz)
+{
+    if (!terrain_live(params_1._m0.terrain))
+    {
+        return params_1._m0.motion.w;
+    }
+    GridTaps _2792 = grid_taps(params_1._m0.terrain.grid, xz);
+    uint _2793 = _2792.i00;
+    uint _2797 = _2792.i10;
+    uint _2800 = _2792.i01;
+    uint _2803 = _2792.i11;
+    return params_1._m0.terrain.misc.x + mix(mix(terrain_cells_1._m0[_2793].x + terrain_cells_1._m0[_2793].z, terrain_cells_1._m0[_2797].x + terrain_cells_1._m0[_2797].z, _2792.w.x), mix(terrain_cells_1._m0[_2800].x + terrain_cells_1._m0[_2800].z, terrain_cells_1._m0[_2803].x + terrain_cells_1._m0[_2803].z, _2792.w.x), _2792.w.y);
+}
+
+float dust_height(float u, float lo, float hi, float scale)
+{
+    return lo - (scale * log(1.0 - (u * (1.0 - exp((-(hi - lo)) / scale)))));
+}
+
+vec3 dust_position(uint index, uint epoch)
+{
+    vec4 _2924 = particle_rand(index, epoch, 4u);
+    float _2926 = params_1._m0.camera.xyz.y + params_1._m0.motion.y;
+    vec2 _2939 = vec2(params_1._m0.camera.xyz.x + (((_2924.x * 2.0) - 1.0) * params_1._m0.motion.y), params_1._m0.camera.xyz.z + (((_2924.z * 2.0) - 1.0) * params_1._m0.motion.y));
+    float _2940 = ground_at(_2939);
+    float _2944 = max(_2940, params_1._m0.camera.xyz.y - params_1._m0.motion.y) - _2940;
+    return vec3(_2939.x, min(_2940 + dust_height(_2924.y, _2944, max(_2926 - _2940, _2944 + 0.00999999977648258209228515625), params_1._m0.dust.y), _2926 - 0.001000000047497451305389404296875), _2939.y);
+}
+
+vec3 seed_position(uint index, uint epoch)
+{
+    vec4 _2884 = particle_rand(index, epoch, 3u);
+    float _2886 = params_1._m0.camera.xyz.y + params_1._m0.motion.y;
+    vec2 _2899 = vec2(params_1._m0.camera.xyz.x + (((_2884.x * 2.0) - 1.0) * params_1._m0.motion.y), params_1._m0.camera.xyz.z + (((_2884.z * 2.0) - 1.0) * params_1._m0.motion.y));
+    return vec3(_2899.x, mix(min(max(ground_at(_2899), params_1._m0.camera.xyz.y - params_1._m0.motion.y), _2886), _2886, _2884.y), _2899.y);
+}
+
+vec3 elements_wind_metres(texture3D field, sampler s, WindFieldParams params_2, vec3 metres)
+{
+    bool _2393 = false;
+    bool _2395 = false;
+    vec3 _2400 = metres - params_2.origin.xyz;
+    if (all(greaterThanEqual(_2400, vec3(0.0))))
+    {
+        _2393 = all(lessThanEqual(_2400, params_2.extent.xyz));
+    }
+    else
+    {
+        _2393 = false;
+    }
+    if (!(!_2393))
+    {
+        _2395 = params_2.extent.w < 0.5;
+    }
+    else
+    {
+        _2395 = true;
+    }
+    if (_2395)
+    {
+        return params_2.prevailing.xyz;
+    }
+    return textureLod(sampler3D(field, s), fract(metres / params_2.extent.xyz), 0.0).xyz;
+}
+
+float drop_diameter_mm(vec4 u, float lambda)
+{
+    return (-log(((u.x * u.y) * u.z) * u.w)) / lambda;
+}
+
+float drop_fall_speed(float d_mm)
+{
+    return min(3.7780001163482666015625 * pow(max(d_mm, 0.0), 0.670000016689300537109375), 9.0);
+}
+
+uint naga_div(uint lhs, uint rhs)
+{
+    return lhs / ((rhs == 0u) ? 1u : rhs);
+}
+
+float segment_enter(Blocker b, vec3 p0, vec3 p1)
+{
+    float t_in = 0.0;
+    float t_out = 1.0;
+    int a = 0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec3 _2609 = p0 - b.centre;
+    vec3 _2611 = p1 - b.centre;
+    vec3 _2624 = vec3(dot(b.rot[0].xyz, _2609), dot(b.rot[1].xyz, _2609), dot(b.rot[2].xyz, _2609));
+    vec3 _2638 = vec3(dot(b.rot[0].xyz, _2611), dot(b.rot[1].xyz, _2611), dot(b.rot[2].xyz, _2611)) - _2624;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(a < 3))
+        {
+            break;
+        }
+        if (abs((a == 2) ? _2638.z : ((a == 1) ? _2638.y : _2638.x)) < 1.0000000116860974230803549289703e-07)
+        {
+            if (abs((a == 2) ? _2624.z : ((a == 1) ? _2624.y : _2624.x)) > ((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)))
+            {
+                return 2.0;
+            }
+        }
+        else
+        {
+            float _2708 = 1.0 / ((a == 2) ? _2638.z : ((a == 1) ? _2638.y : _2638.x));
+            float _2732 = ((-((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x))) - ((a == 2) ? _2624.z : ((a == 1) ? _2624.y : _2624.x))) * _2708;
+            float _2755 = (((a == 2) ? b.extent.z : ((a == 1) ? b.extent.y : b.extent.x)) - ((a == 2) ? _2624.z : ((a == 1) ? _2624.y : _2624.x))) * _2708;
+            t_in = max(t_in, min(_2732, _2755));
+            t_out = min(t_out, max(_2732, _2755));
+        }
+        a++;
+        continue;
+    }
+    return (t_in <= t_out) ? t_in : 2.0;
+}
+
+bool ground_rings(vec2 xz)
+{
+    if (!terrain_live(params_1._m0.terrain))
+    {
+        return true;
+    }
+    GridTaps _2845 = grid_taps(params_1._m0.terrain.grid, xz);
+    return mix(mix(terrain_cells_1._m0[_2845.i00].z, terrain_cells_1._m0[_2845.i10].z, _2845.w.x), mix(terrain_cells_1._m0[_2845.i01].z, terrain_cells_1._m0[_2845.i11].z, _2845.w.x), _2845.w.y) >= params_1._m0.rain.y;
+}
+
+float wrap_axis(float x, float centre, float half_edge)
+{
+    float _2965 = 2.0 * half_edge;
+    float _2967 = (x - centre) + half_edge;
+    return (centre + (_2967 - (_2965 * floor(_2967 / _2965)))) - half_edge;
+}
+
+void main()
+{
+    bool _3024 = false;
+    float out_life = 0.0;
+    float t_ground = 2.0;
+    uint t = 0u;
+    vec3 vel = vec3(0.0);
+    uint epoch = 0u;
+    bool _3022 = false;
+    vec3 out_pos = vec3(0.0);
+    float t_hit = 2.0;
+    float life = 0.0;
+    uint kind = 3u;
+    bool _3020 = false;
+    bool _3014 = false;
+    bool _3009 = false;
+    bool live = false;
+    vec3 pos = vec3(0.0);
+    uvec2 loop_bound = uvec2(4294967295u);
+    uvec2 loop_bound_1 = uvec2(4294967295u);
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        tile = Blocker[](Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)), Blocker(vec4[](vec4(0.0), vec4(0.0), vec4(0.0)), vec3(0.0), vec3(0.0)));
+    }
+    barrier();
+    if (gl_GlobalInvocationID.x < params_1._m0.counts.z)
+    {
+        Particle _3052 = particles_1._m0[gl_GlobalInvocationID.x];
+        epoch = _3052.kind >> 2u;
+        pos = _3052.pos;
+        life = _3052.life;
+        if (gl_GlobalInvocationID.x < params_1._m0.counts.x)
+        {
+            kind = 0u;
+        }
+        else
+        {
+            if (gl_GlobalInvocationID.x < (params_1._m0.counts.x + params_1._m0.counts.y))
+            {
+                kind = 1u;
+            }
+            else
+            {
+                if (gl_GlobalInvocationID.x < ((params_1._m0.counts.x + params_1._m0.counts.y) + params_1._m0.dust_counts.x))
+                {
+                    kind = 2u;
+                }
+            }
+        }
+        if (kind == 3u)
+        {
+            particles_1._m0[gl_GlobalInvocationID.x] = Particle(pos, (epoch << 2u) | 3u, vec3(0.0), 0.0);
+        }
+        else
+        {
+            live = true;
+            if ((_3052.kind & 3u) == 3u)
+            {
+                epoch++;
+                if (kind == 2u)
+                {
+                    pos = dust_position(gl_GlobalInvocationID.x, epoch);
+                }
+                else
+                {
+                    pos = seed_position(gl_GlobalInvocationID.x, epoch);
+                }
+                life = 0.0;
+            }
+            vec3 _3116 = elements_wind_metres(wind_field, wind_sampler, params_1._m0.wind, pos);
+            if (kind == 0u)
+            {
+                vel = _3116 + vec3(0.0, -drop_fall_speed(drop_diameter_mm(particle_rand(gl_GlobalInvocationID.x, epoch, 0u), params_1._m0.rain.x)), 0.0);
+            }
+            else
+            {
+                if (kind == 2u)
+                {
+                    vel = _3116 + vec3(0.0, -params_1._m0.dust.x, 0.0);
+                }
+                else
+                {
+                    vec4 _3142 = particle_rand(gl_GlobalInvocationID.x, epoch, 1u);
+                    float _3150 = 6.283185482025146484375 * _3142.x;
+                    vel = (_3116 + vec3(0.0, -params_1._m0.snow.y, 0.0)) + (vec3(cos(_3150), 0.0, sin(_3150)) * (params_1._m0.snow.x * sin(((6.283185482025146484375 * mix(params_1._m0.snow.z, params_1._m0.snow.w, _3142.y)) * life) + (6.283185482025146484375 * _3142.z))));
+                }
+            }
+        }
+    }
+    vec3 _3171 = pos;
+    vec3 _3172 = pos;
+    vec3 _3173 = vel;
+    vec3 _3175 = _3172 + (_3173 * params_1._m0.camera.w);
+    uint _3178 = naga_div((params_1._m0.counts.w + 64u) - 1u, 64u);
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(t < _3178))
+        {
+            break;
+        }
+        uint _3202 = (t * 64u) + gl_LocalInvocationIndex;
+        if (_3202 < params_1._m0.counts.w)
+        {
+            tile[gl_LocalInvocationIndex] = blockers_1._m0[_3202];
+        }
+        barrier();
+        if (live)
+        {
+            _3009 = kind != 2u;
+        }
+        else
+        {
+            _3009 = false;
+        }
+        if (_3009)
+        {
+            uint _3223 = min(64u, (params_1._m0.counts.w - (t * 64u)));
+            uint k = 0u;
+            for (;;)
+            {
+                if (all(equal(uvec2(0u), loop_bound_1)))
+                {
+                    break;
+                }
+                loop_bound_1 -= uvec2(uint(loop_bound_1.y == 0u), 1u);
+                if (!(k < _3223))
+                {
+                    break;
+                }
+                t_hit = min(t_hit, segment_enter(tile[k], _3171, _3175));
+                k++;
+                continue;
+            }
+        }
+        barrier();
+        t++;
+        continue;
+    }
+    if (!live)
+    {
+        return;
+    }
+    float _3259 = t_hit;
+    float _3261 = ground_at(_3171.xz);
+    float _3263 = ground_at(_3175.xz);
+    if (_3171.y <= _3261)
+    {
+        t_ground = 0.0;
+    }
+    else
+    {
+        if (_3175.y <= _3263)
+        {
+            float _3274 = _3171.y - _3261;
+            t_ground = _3274 / (_3274 - (_3175.y - _3263));
+        }
+    }
+    t_hit = min(_3259, t_ground);
+    if (kind == 2u)
+    {
+        _3014 = _3175.y > (params_1._m0.camera.xyz.y + params_1._m0.motion.y);
+    }
+    else
+    {
+        _3014 = false;
+    }
+    if (_3014)
+    {
+        t_hit = 0.0;
+    }
+    out_pos = _3175;
+    out_life = life + params_1._m0.camera.w;
+    if (t_hit <= 1.0)
+    {
+        if (kind == 2u)
+        {
+            epoch++;
+            out_pos = dust_position(gl_GlobalInvocationID.x, epoch);
+        }
+        else
+        {
+            if (kind == 0u)
+            {
+                _3020 = t_hit > 0.0;
+            }
+            else
+            {
+                _3020 = false;
+            }
+            if (_3020)
+            {
+                if (!(_3259 < t_ground))
+                {
+                    _3024 = ground_rings(mix(_3171, _3175, vec3(t_hit)).xz);
+                }
+                else
+                {
+                    _3024 = true;
+                }
+                _3022 = _3024;
+            }
+            else
+            {
+                _3022 = false;
+            }
+            if (_3022)
+            {
+                vec3 _3335 = mix(_3171, _3175, vec3(t_hit));
+                vec2 _3339 = _3335.xz - params_1._m0.camera.xyz.xz;
+                if (dot(_3339, _3339) <= (params_1._m0.motion.z * params_1._m0.motion.z))
+                {
+                    uint _3350 = atomicAdd(splashes_1._m0.counter, 1u);
+                    splashes_1._m0.ring[_3350 & 4095u] = vec4(_3335.x, _3335.y + 0.0199999995529651641845703125, _3335.z, params_1._m0.motion.x);
+                }
+            }
+            epoch++;
+            vec4 _3365 = particle_rand(gl_GlobalInvocationID.x, epoch, 2u);
+            out_pos = vec3(params_1._m0.camera.xyz.x + (((_3365.x * 2.0) - 1.0) * params_1._m0.motion.y), min((params_1._m0.camera.xyz.y + params_1._m0.motion.y) + ((1.0 - t_hit) * (_3175.y - _3171.y)), (params_1._m0.camera.xyz.y + params_1._m0.motion.y) - 0.001000000047497451305389404296875), params_1._m0.camera.xyz.z + (((_3365.z * 2.0) - 1.0) * params_1._m0.motion.y));
+        }
+        out_life = 0.0;
+    }
+    out_pos = vec3(wrap_axis(out_pos.x, params_1._m0.camera.xyz.x, params_1._m0.motion.y), wrap_axis(out_pos.y, params_1._m0.camera.xyz.y, params_1._m0.motion.y), wrap_axis(out_pos.z, params_1._m0.camera.xyz.z, params_1._m0.motion.y));
+    particles_1._m0[gl_GlobalInvocationID.x] = Particle(out_pos, (epoch << 2u) | kind, vel, out_life);
+}
+

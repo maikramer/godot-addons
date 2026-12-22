@@ -1,0 +1,290 @@
+// Adapted from bevy_elements 0.8.1 (MIT), converted to Vulkan GLSL with SPIRV-Cross.
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+struct View
+{
+    mat4 world_from_clip;
+    mat4 clip_from_view;
+    vec3 world_position;
+    float exposure;
+};
+
+struct CloudParams
+{
+    vec4 camera;
+    vec4 atmo;
+    vec4 sky;
+    vec4 layer;
+    vec4 light;
+    vec4 light_e;
+    vec4 drift;
+    vec4 drift_detail;
+    vec4 weather;
+    vec4 shadow;
+    vec4 flash;
+    uvec4 counts;
+    uvec4 sizes;
+    vec4 misc;
+    uvec4 tail;
+    vec4 haze;
+    vec4 air;
+    vec4 units;
+    vec4 probe;
+    vec4 sea;
+    vec4 sea_box;
+    vec4 bow;
+    vec4 shower;
+};
+
+struct ViewRay
+{
+    vec3 origin;
+    vec3 dir;
+};
+
+struct Medium
+{
+    float sigma;
+    float g;
+};
+
+layout(set = 0, binding = 0, std140) uniform params
+{
+    CloudParams _m0;
+} params_1;
+
+layout(set = 0, binding = 5, std430) buffer coarse
+{
+    float _m0[];
+} coarse_1;
+
+layout(set = 0, binding = 1) uniform texture2D weather_tex;
+layout(set = 0, binding = 2) uniform texture3D base_tex;
+layout(set = 0, binding = 3) uniform sampler smp;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D shadow_out;
+
+float interleaved_gradient_noise(vec2 x, uint frame)
+{
+    return fract(52.98291778564453125 * fract(dot(x + vec2(float(frame) * 5.588237762451171875), vec2(0.067110560834407806396484375, 0.005837149918079376220703125))));
+}
+
+vec3 base_uvw(vec2 lean, float h, CloudParams p)
+{
+    return vec3((lean.x - p.drift.z) / 4096.0, h / 4096.0, (lean.y - p.drift.w) / 4096.0);
+}
+
+float coverage_exponent(float f, float kind)
+{
+    return mix(1.0, mix(1.0, 0.5, smoothstep(0.5, 1.0, kind)), clamp((f - 0.699999988079071044921875) / 0.100000001490116119384765625, 0.0, 1.0));
+}
+
+float cumuliform(float kind)
+{
+    return clamp((4.0 * kind) - 1.0, 0.0, 1.0);
+}
+
+vec4 gradient_quad(float kind)
+{
+    return mix(mix(vec4(0.0, 0.100000001490116119384765625, 0.20000000298023223876953125, 0.300000011920928955078125), vec4(0.0, 0.1624999940395355224609375, 0.87999999523162841796875, 0.980000019073486328125), vec4(clamp(kind * 2.0, 0.0, 1.0))), vec4(0.0, 0.100000001490116119384765625, 0.89999997615814208984375, 1.0), vec4(clamp((kind * 2.0) - 1.0, 0.0, 1.0)));
+}
+
+float height_gradient(float f, vec4 q)
+{
+    return clamp((f - q.x) / max(q.y - q.x, 9.9999997473787516355514526367188e-05), 0.0, 1.0) * (1.0 - clamp((f - q.z) / max(q.w - q.z, 9.9999997473787516355514526367188e-05), 0.0, 1.0));
+}
+
+float cloud_gradient(float f, float kind, float dome)
+{
+    return height_gradient(min(f / mix(1.0, mix(0.300000011920928955078125, 1.0, sqrt(dome)), clamp(kind * 4.0, 0.0, 1.0)), 1.0), gradient_quad(kind));
+}
+
+float cumulus_envelope(float f, float dome)
+{
+    float _215 = mix(0.449999988079071044921875, 1.0, sqrt(dome));
+    return 1.0 - smoothstep(_215 * 0.25, _215, f);
+}
+
+float cumulus_profile(float f, float dome, float r, float cell, float cover)
+{
+    float _624 = clamp(cover, 0.0, 1.0) * clamp(cover, 0.0, 1.0);
+    return (cumulus_envelope(f, dome) * r) * mix(0.75 * smoothstep(0.25, 0.64999997615814208984375, cell), 1.0, _624 * _624);
+}
+
+float billow_weight(float f)
+{
+    return smoothstep(0.0500000007450580596923828125, 0.25, f);
+}
+
+float noise_composite(float f, float shape, float lf, float hf)
+{
+    return mix((0.60000002384185791015625 * shape) + (0.4000000059604644775390625 * (1.0 - hf)), ((0.5 * shape) + (0.300000011920928955078125 * lf)) + (0.20000000298023223876953125 * hf), billow_weight(f));
+}
+
+float value_erosion(float _noise, float d)
+{
+    if (d <= 0.0)
+    {
+        return 0.0;
+    }
+    return sqrt(clamp((_noise - (1.0 - d)) / d, 0.0, 1.0));
+}
+
+float cumulus_base(float f)
+{
+    return smoothstep(0.0, 0.0599999986588954925537109375, f);
+}
+
+float sigma_peak(float kind)
+{
+    return (kind <= 0.5) ? mix(0.0500000007450580596923828125, 0.085000000894069671630859375, kind * 2.0) : mix(0.085000000894069671630859375, 0.119999997317790985107421875, (kind - 0.5) * 2.0);
+}
+
+Medium cloud_medium(float h, vec2 xz, float detail, CloudParams p, texture3D base_tex_1, texture3D detail_tex, texture2D weather_tex_1, sampler smp_1)
+{
+    float stratiform = 0.0;
+    bool _784 = false;
+    float cumulus = 0.0;
+    float raw_hf = 0.5;
+    Medium m = Medium(0.0, 0.0);
+    bool _790 = false;
+    bool _786 = false;
+    float _800 = (h - p.layer.x) / (p.layer.y - p.layer.x);
+    if (!(_800 < 0.0))
+    {
+        _784 = _800 > 1.0;
+    }
+    else
+    {
+        _784 = true;
+    }
+    if (_784)
+    {
+        return m;
+    }
+    if (p.misc.y > 0.5)
+    {
+        _786 = p.misc.y < 1.5;
+    }
+    else
+    {
+        _786 = false;
+    }
+    if (_786)
+    {
+        m.sigma = p.misc.z;
+        return m;
+    }
+    vec4 _835 = textureLod(sampler2D(weather_tex_1, smp_1), (xz - p.weather.xy) / vec2(p.weather.z), 0.0);
+    if (_835.x <= 0.0)
+    {
+        return m;
+    }
+    vec2 _847 = xz - ((p.drift_detail.zw * _800) * 500.0);
+    vec4 _850 = textureLod(sampler3D(base_tex_1, smp_1), base_uvw(_847, h, p), 0.0);
+    float _858 = ((0.625 * _850.y) + (0.25 * _850.z)) + (0.125 * _850.w);
+    float _864 = clamp(((_850.x + 1.0) - _858) / (2.0 - _858), 0.0, 1.0);
+    float _867 = pow(_835.x, coverage_exponent(_800, p.layer.z));
+    if (detail > 0.0)
+    {
+        vec4 _884 = textureLod(sampler3D(detail_tex, smp_1), vec3((_847.x - p.drift_detail.x) / 640.0, h / 640.0, (_847.y - p.drift_detail.y) / 640.0), 0.0);
+        raw_hf = ((0.625 * _884.x) + (0.25 * _884.y)) + (0.125 * _884.z);
+    }
+    float _895 = cumuliform(p.layer.z);
+    if (_895 < 1.0)
+    {
+        stratiform = clamp(((_864 * cloud_gradient(_800, p.layer.z, _835.w)) - (1.0 - _867)) / max(_867, 9.9999997473787516355514526367188e-05), 0.0, 1.0) * _867;
+        if (detail > 0.0)
+        {
+            _790 = stratiform > 0.0;
+        }
+        else
+        {
+            _790 = false;
+        }
+        if (_790)
+        {
+            float _923 = 0.20000000298023223876953125 * mix(raw_hf, 1.0 - raw_hf, clamp(10.0 * _800, 0.0, 1.0));
+            stratiform = clamp((stratiform - _923) / (1.0 - _923), 0.0, 1.0);
+        }
+    }
+    if (_895 > 0.0)
+    {
+        cumulus = value_erosion(noise_composite(_800, _864, _858, mix(0.5, raw_hf, detail)), cumulus_profile(_800, _835.w, _867, _850.y, p.layer.w)) * cumulus_base(_800);
+    }
+    m.sigma = sigma_peak(p.layer.z) * mix(stratiform, cumulus, _895);
+    m.g = _835.y;
+    return m;
+}
+
+vec3 shadow_at(vec2 texel)
+{
+    uint i = 0u;
+    float tau = 0.0;
+    float s_sum = 0.0;
+    vec3 l = vec3(0.0);
+    float g_sum = 0.0;
+    uvec2 loop_bound = uvec2(4294967295u);
+    vec2 _1146 = params_1._m0.shadow.xy + (texel * (params_1._m0.shadow.z / 1024.0));
+    l = params_1._m0.light.xyz;
+    if (l.y < 0.100000001490116119384765625)
+    {
+        float _1157 = length(l.xz);
+        vec2 _1164 = mix(vec2(1.0, 0.0), l.xz / vec2(max(_1157, 9.9999999747524270787835121154785e-07)), bvec2(_1157 > 9.9999997473787516355514526367188e-05));
+        l = vec3(_1164.x * 0.994987428188323974609375, 0.100000001490116119384765625, _1164.y * 0.994987428188323974609375);
+    }
+    float _1172 = interleaved_gradient_noise(floor(texel), 0u);
+    float _1178 = (params_1._m0.layer.y - params_1._m0.layer.x) / 8.0;
+    float _1181 = _1178 / l.y;
+    for (;;)
+    {
+        if (all(equal(uvec2(0u), loop_bound)))
+        {
+            break;
+        }
+        loop_bound -= uvec2(uint(loop_bound.y == 0u), 1u);
+        if (!(i < 8u))
+        {
+            break;
+        }
+        float _1210 = params_1._m0.layer.x + ((float(i) + _1172) * _1178);
+        Medium _1219 = cloud_medium(_1210, _1146 + (l.xz * (_1210 / l.y)), 0.0, params_1._m0, base_tex, base_tex, weather_tex, smp);
+        tau += (((1.0 + _1219.g) * _1219.sigma) * _1181);
+        g_sum += (_1219.g * _1219.sigma);
+        s_sum += _1219.sigma;
+        i++;
+        continue;
+    }
+    return vec3(exp(-tau), min(tau, 60.0), g_sum / max(s_sum, 9.9999999747524270787835121154785e-07));
+}
+
+uvec2 naga_mod(uvec2 lhs, uvec2 rhs)
+{
+    return lhs % mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+uvec2 naga_div(uvec2 lhs, uvec2 rhs)
+{
+    return lhs / mix(rhs, uvec2(1u), equal(rhs, uvec2(0u)));
+}
+
+void main()
+{
+    if (any(greaterThanEqual(gl_GlobalInvocationID.xy, uvec2(1024u))))
+    {
+        return;
+    }
+    vec3 _1290 = shadow_at(vec2(gl_GlobalInvocationID.xy) + vec2(0.5));
+    imageStore(shadow_out, ivec2(gl_GlobalInvocationID.xy), vec4(_1290, 0.0));
+    if (all(equal(naga_mod(gl_GlobalInvocationID.xy, uvec2(4u)), uvec2(2u))))
+    {
+        uvec2 _1307 = naga_div(gl_GlobalInvocationID.xy, uvec2(4u));
+        coarse_1._m0[(_1307.y * 256u) + _1307.x] = _1290.x;
+        return;
+    }
+    else
+    {
+        return;
+    }
+}
+

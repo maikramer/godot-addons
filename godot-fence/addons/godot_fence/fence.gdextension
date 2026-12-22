@@ -1,0 +1,7 @@
+[configuration]
+entry_symbol = "fence_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://addons/godot_fence/bin/libgodot_fence.so"
