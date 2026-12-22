@@ -5,6 +5,7 @@ extends Node
 const Materials = preload("materials.gd")
 const STEPS := 8
 const DT := 1.0 / 60.0
+static var kernel: RefCounted
 var reference := PackedVector3Array()
 var current := PackedVector3Array()
 var previous := PackedVector3Array()
@@ -16,6 +17,7 @@ var target_mesh: ArrayMesh
 var surface: int
 var elapsed := 0.0
 var weight := 0.0
+var wait := randf() * 0.25
 var bounds := AABB()
 
 
@@ -42,6 +44,11 @@ func setup(lines: Array, mesh: ArrayMesh, slot: int) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if weight == 0.0:
+		wait -= delta
+		if wait > 0.0:
+			return
+		wait = 0.25  # A rope at rest only looks for the camera now and then.
 	var fence: Node3D = get_parent()
 	var camera := get_viewport().get_camera_3d()
 	if not camera or not fence.is_visible_in_tree():
@@ -65,9 +72,15 @@ func _physics_process(delta: float) -> void:
 	while elapsed >= DT:
 		solve(wind, actor)
 		elapsed -= DT
+	var moved := PackedFloat32Array()
+	moved.resize(current.size() * 4)
 	for i in current.size():
 		var v := current[i] - reference[i]
-		offsets.set_pixel(i % (STEPS+1), i / (STEPS+1), Color(v.x,v.y,v.z,1.0))
+		moved[i * 4] = v.x
+		moved[i * 4 + 1] = v.y
+		moved[i * 4 + 2] = v.z
+		moved[i * 4 + 3] = 1.0
+	offsets.set_data(STEPS + 1, current.size() / (STEPS + 1), false, Image.FORMAT_RGBAF, moved.to_byte_array())
 	texture.update(offsets)
 	mat.set_shader_parameter("near_weight", weight)
 	mat.set_shader_parameter("wind", Materials.wind)
@@ -75,24 +88,8 @@ func _physics_process(delta: float) -> void:
 
 
 func solve(wind: Vector3, actor: Vector3) -> void:
-	var phase := Time.get_ticks_msec() * 0.003
-	for start in range(0, current.size(), STEPS+1):
-		for i in range(start+1, start+STEPS):
-			var p := current[i]
-			var force := Vector3.DOWN * 9.8 + wind * (0.45 + 0.25 * sin(p.x + p.z + phase))
-			current[i] += (p - previous[i]) * .973 + force * DT * DT
-			previous[i] = p
-		for iteration in 5:
-			for i in range(start+1, start+STEPS+1):
-				var d := current[i] - current[i-1]
-				var correction := d - d.normalized() * lengths[i]
-				if i > start+1:
-					current[i-1] += correction * (1.0 if i == start+STEPS else 0.5)
-				if i < start+STEPS:
-					current[i] -= correction * (1.0 if i == start+1 else 0.5)
-			for i in range(start+1, start+STEPS):
-				var d := current[i] - actor
-				if d.y > 0.0 and d.y < 1.75:
-					d.y = 0
-					if d.length_squared() < 0.16:
-						current[i] += d.normalized() * (0.4 - d.length())
+	if not kernel:
+		kernel = ClassDB.instantiate("FenceKernel")
+	var next: Array = kernel.relax(current, previous, lengths, STEPS, wind, actor, Time.get_ticks_msec() * 0.003)
+	current = next[0]
+	previous = next[1]

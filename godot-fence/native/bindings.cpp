@@ -57,6 +57,9 @@ protected:
   static void _bind_methods() {
     ClassDB::bind_method(D_METHOD("build", "request", "ground"),
                          &FenceKernel::build);
+    ClassDB::bind_method(D_METHOD("relax", "current", "previous", "lengths",
+                                  "steps", "wind", "actor", "phase"),
+                         &FenceKernel::relax);
   }
 
 public:
@@ -89,6 +92,51 @@ public:
     out.data["fixed_slots"] = out.slots[0];
     out.data["moving_slots"] = out.slots[1];
     return out.data;
+  }
+
+  // One 1/60 s step of every rope in the set. A rope has `steps` + 1 points
+  // and fixed ends. Returns the new points and the ones to pass as previous.
+  Array relax(PackedVector3Array current, PackedVector3Array previous,
+              const PackedFloat32Array &lengths, int steps, Vector3 wind,
+              Vector3 actor, float phase) const {
+    const int64_t count = current.size();
+    ERR_FAIL_COND_V(steps < 2 || count % (steps + 1) != 0 ||
+                        previous.size() != count || lengths.size() != count,
+                    Array());
+    constexpr float DT = 1.0f / 60.0f;
+    Vector3 *now = current.ptrw();
+    Vector3 *old = previous.ptrw();
+    const float *rest = lengths.ptr();
+    for (int64_t start = 0; start < count; start += steps + 1) {
+      const int64_t last = start + steps;
+      for (int64_t i = start + 1; i < last; ++i) {
+        const Vector3 p = now[i];
+        const Vector3 force =
+            Vector3(0, -9.8f, 0) +
+            wind * (0.45f + 0.25f * std::sin(p.x + p.z + phase));
+        now[i] += (p - old[i]) * 0.973f + force * (DT * DT);
+        old[i] = p;
+      }
+      for (int pass = 0; pass < 5; ++pass) {
+        for (int64_t i = start + 1; i <= last; ++i) {
+          const Vector3 d = now[i] - now[i - 1];
+          const Vector3 fix = d - d.normalized() * rest[i];
+          if (i > start + 1)
+            now[i - 1] += fix * (i == last ? 1.0f : 0.5f);
+          if (i < last)
+            now[i] -= fix * (i == start + 1 ? 1.0f : 0.5f);
+        }
+        for (int64_t i = start + 1; i < last; ++i) {
+          Vector3 d = now[i] - actor;
+          if (d.y <= 0.0f || d.y >= 1.75f)
+            continue;
+          d.y = 0;
+          if (d.length_squared() < 0.16f)
+            now[i] += d.normalized() * (0.4f - d.length());
+        }
+      }
+    }
+    return Array::make(current, previous);
   }
 };
 } // namespace
