@@ -28,6 +28,7 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 - Nada do VaelGo entra num pacote. O que é próprio do jogo fica em `VaelGo/game/`, `elements/`, `flora/` e `fences/`.
 - `VaelGo/tools/build.sh` compila e instala todos os pacotes.
 - Bibliotecas de terceiros, como a LimboAI, ficam só em `VaelGo/addons/`. A lista está em [GAME.md](../VaelGo/docs/GAME.md).
+- Para atualizar a partir do remoto, commitar e enviar, siga a [skill de ship](../VaelGo/.agents/skills/vaelgo-ship/SKILL.md): pré-voo, LFS, padrão dos commits e a ordem dos repositórios.
 
 ## Windows
 
