@@ -1,6 +1,7 @@
 .build/
 .godot/
 addons/godot_puppet/bin/*.so
+addons/godot_puppet/bin/*.dll
 *.tmp
 __pycache__/
 dist/

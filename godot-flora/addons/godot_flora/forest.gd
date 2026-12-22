@@ -231,7 +231,7 @@ func _process(dt: float) -> void:
 	_publish()
 	var camera := get_viewport().get_camera_3d()
 	if Engine.is_editor_hint():
-		camera = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
+		camera = Engine.get_singleton("EditorInterface").get_editor_viewport_3d(0).get_camera_3d()
 	if not camera:
 		return
 	var focus := editor_focus if editor_focus.is_finite() else camera.global_position

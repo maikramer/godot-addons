@@ -1,5 +1,6 @@
 .build/
 .godot/
 addons/godot_elements/bin/*.so
+addons/godot_elements/bin/*.dll
 *.tmp
 __pycache__/

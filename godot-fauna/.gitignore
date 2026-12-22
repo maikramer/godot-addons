@@ -1,5 +1,6 @@
 .build/
 .godot/
 addons/godot_fauna/bin/*.so
+addons/godot_fauna/bin/*.dll
 *.tmp
 __pycache__/

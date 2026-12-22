@@ -1,5 +1,6 @@
 .build/
 .godot/
 addons/godot_fence/bin/*.so
+addons/godot_fence/bin/*.dll
 *.tmp
 __pycache__/

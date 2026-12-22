@@ -8,7 +8,9 @@ target_compile_features(godot_elements PRIVATE cxx_std_20)
 target_link_libraries(godot_elements PRIVATE godot-cpp)
 target_compile_options(godot_elements PRIVATE -Wall -Wextra -Wno-unused-parameter)
 set_target_properties(godot_elements PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/addons/godot_elements/bin")
-target_link_options(godot_elements PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,-z,defs")
+if(NOT WIN32)
+    target_link_options(godot_elements PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,-z,defs")
+endif()
 
 # Embed data for exports as well as the editor. No filesystem access at runtime.
 foreach(name IN ITEMS "moon_albedo.r8" "stars.png" "stones.dat")

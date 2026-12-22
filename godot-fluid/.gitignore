@@ -1,6 +1,8 @@
 .godot/
 .build/
 bin/*.so
+bin/*.dll
 *.tmp
 __pycache__/
 addons/godot_fluid/bin/*.so
+addons/godot_fluid/bin/*.dll

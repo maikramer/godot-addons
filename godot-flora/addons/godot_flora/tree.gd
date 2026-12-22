@@ -45,6 +45,9 @@ var preset: String = "oak"
 @export var lod_distances := Vector3(45, 110, 260)
 @export var shadow_distance := 90.
 @export_group("Ambiente")
+## Landscape brushes opt in to the host's surface and weather.
+@export var follow_landscape := false
+var landscape_weather: Dictionary = {}
 @export_range(0., 1.) var year := .29
 @export_range(0., 1.) var wetness := .0
 @export_range(-1., 1.) var snow := -1.
@@ -170,7 +173,7 @@ func _process(dt: float) -> void:
 			_delay = .05
 	var camera := get_viewport().get_camera_3d()
 	if Engine.is_editor_hint():
-		camera = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
+		camera = Engine.get_singleton("EditorInterface").get_editor_viewport_3d(0).get_camera_3d()
 	if camera:
 		var d := (
 			camera.size
@@ -188,7 +191,11 @@ func _process(dt: float) -> void:
 			if d < shadow_distance
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		)
-	library.weather_step(dt, year, wind, wetness, snow, [], Vector4.ZERO)
+	if follow_landscape and not landscape_weather.is_empty():
+		var local := landscape_weather
+		library.weather_step(dt, local.year, local.wind, local.rain, local.snow, [], Vector4.ZERO)
+	else:
+		library.weather_step(dt, year, wind, wetness, snow, [], Vector4.ZERO)
 	_shake = maxf(0., _shake - dt * 1.7)
 	for m: ShaderMaterial in result.materials.values():
 		m.set_shader_parameter("individual", Vector4(look + illness * .5, 0., burn, _shake))

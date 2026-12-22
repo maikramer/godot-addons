@@ -41,11 +41,18 @@ const MAX_WORKERS := 4
 @export_range(.1, 10.) var recovery := 1.5
 @export_range(1, 4) var tiles_per_frame := 4
 @export var preview_in_editor := true
+## Optional host preview. Never serialize trial values into the field.
+var preview_weather: Dictionary = {}
 var gust_front := Vector4.ZERO
 var _wind_phase := 0.
 var sample_grid: Callable
 var style_map: Dictionary = {}
 var mask := PackedByteArray()
+## World XZ cell -> coverage and palette index. A new layout owns a snapshot.
+@export_storage var paint: Dictionary = {}:
+	set(value):
+		paint = value
+		rebuild = true
 var scatter: GrassScatter
 var material: ShaderMaterial
 var tracks := Tracks.new()
@@ -139,7 +146,7 @@ func _configure() -> bool:
 		notify_property_list_changed()
 	scatter = GrassScatter.new()
 	if not scatter.configure(
-		styles, config.get("plots", []), mask, config.get("side", 0), config.get("cell", 4.)
+		styles, config.get("plots", []), mask, config.get("side", 0), config.get("cell", 4.), paint
 	):
 		push_error("Invalid grass mask, plot or palette")
 		scatter = null
@@ -381,7 +388,7 @@ func _process(dt: float) -> void:
 		return
 	var cam := get_viewport().get_camera_3d()
 	if Engine.is_editor_hint():
-		cam = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
+		cam = Engine.get_singleton("EditorInterface").get_editor_viewport_3d(0).get_camera_3d()
 	if not cam:
 		return
 	if _edit_due and Time.get_ticks_msec() >= _edit_due:
@@ -405,16 +412,18 @@ func _process(dt: float) -> void:
 		_elapsed = 0.
 	# Integrate speed, so changing wind at noon cannot teleport the wave
 	# several kilometres as TIME * instantaneous_speed would.
-	var power := minf(1., wind.length())
-	var speed := minf(14., 3.4 + 8.6 * power + 3. * gust_pulse)
+	var breeze: Vector2 = preview_weather.get("wind",wind)
+	var pulse: float = preview_weather.get("pulse",gust_pulse)
+	var power := minf(1., breeze.length())
+	var speed := minf(14., 3.4 + 8.6 * power + 3. * pulse)
 	_wind_phase = fposmod(_wind_phase + dt * speed / (26. - 16. * power), 25.)
 	material.set_shader_parameter("wind_phase", _wind_phase)
 	material.set_shader_parameter("gust_front", gust_front)
-	material.set_shader_parameter("wind", wind)
+	material.set_shader_parameter("wind", breeze)
 	material.set_shader_parameter("wind_scale", wind_scale)
-	material.set_shader_parameter("gust_pulse", gust_pulse)
-	material.set_shader_parameter("tint", tint)
-	material.set_shader_parameter("snow", snow)
+	material.set_shader_parameter("gust_pulse", pulse)
+	material.set_shader_parameter("tint", preview_weather.get("tint",tint))
+	material.set_shader_parameter("snow", preview_weather.get("snow",snow))
 
 
 func stats() -> Dictionary:

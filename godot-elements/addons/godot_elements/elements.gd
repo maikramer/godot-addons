@@ -358,7 +358,7 @@ func advance(dt: float) -> void:
 	snow = clampf(wet * state.snow_fraction / 4., 0., 1.)
 	var cam := get_viewport().get_camera_3d()
 	if Engine.is_editor_hint():
-		cam = EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
+		cam = Engine.get_singleton("EditorInterface").get_editor_viewport_3d(0).get_camera_3d()
 	if cam and not indoors:
 		for draw: Array in state.strikes:
 			var p := cam.global_position + Vector3(draw[0][0], 0., draw[0][1])

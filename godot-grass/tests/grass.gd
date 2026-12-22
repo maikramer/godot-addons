@@ -85,6 +85,14 @@ func run() -> void:
 	check(map.sample(Vector2(.5, 2)) == Vector2(1, 2), "rotation and smaller plot")
 	check(map.sample(Vector2(2, .5)) == Vector2(1, 1), "outer plot")
 	check(map.sample(Vector2(5, 0)).x == 0, "world bounds")
+	var painted := GrassScatter.new()
+	var cells := {Vector2i(-1, -2): Vector2(.25, 1), Vector2i.ZERO: Vector2.ZERO}
+	check(not painted.configure([s], [], PackedByteArray(), 0, 4., cells), "reject stale palette")
+	check(painted.configure([s, s, s], plots, PackedByteArray(), 0, 4., cells), "paint")
+	cells.clear()
+	check(painted.sample(Vector2(-.1, -1.1)) == Vector2(.25, 1), "immutable negative cell")
+	check(painted.sample(Vector2(.5, .5)).x == 0., "erase over plot")
+	check(painted.sample(Vector2(.5, 1.5)) == Vector2(1, 2), "untouched plot")
 	for pair in [[0., 1.], [.2, .5], [.5, .25], [.9, .075], [1., 0.]]:
 		check(is_equal_approx(Grass.falloff(pair[0] * 100., 100.), pair[1]), "falloff")
 	var scene: Node = load("res://demo.tscn").instantiate()
@@ -96,12 +104,14 @@ func run() -> void:
 		await process_frame
 	field.set("style_00/plant_00/width", .041)
 	check(field.get("style_00/plant_00/width") == .041, "inspector")
+	field.paint = {Vector2i(-4, 2): Vector2(.5, 0)}
 	var packed := PackedScene.new()
 	check(packed.pack(scene) == OK, "pack")
 	var loaded := packed.instantiate()
 	check(
 		loaded.get_node("Grass").palette_edits.has("style_00/plant_00/width"), "serialized override"
 	)
+	check(loaded.get_node("Grass").paint == field.paint, "serialized brush")
 	loaded.free()
 	for i in 5:
 		cam.position.x += 230

@@ -1,3 +1,4 @@
 .build/
 .godot/
 addons/godot_grass/bin/*.so
+addons/godot_grass/bin/*.dll

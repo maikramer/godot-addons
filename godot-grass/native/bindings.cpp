@@ -11,6 +11,7 @@
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
 #include <vector>
+#include <unordered_map>
 
 namespace {
 using namespace godot;
@@ -100,13 +101,21 @@ struct Site {
   float density;
   int id;
 };
+// Sparse 1 m cells authored in the scene override both plots and the base mask.
+uint64_t cell_key(int x, int z) { return uint64_t(U(x)) << 32 | U(z); }
 struct Layout {
+  std::unordered_map<uint64_t, Site> paint;
   std::vector<Style> styles;
   std::vector<Plot> plots;
   PackedByteArray mask;
   int side = 0;
   float cell = 4;
   Site site(Vector2 p, const std::vector<Plot> &nearby) const {
+    if (!paint.empty()) {
+      auto it = paint.find(cell_key(std::floor(p.x), std::floor(p.y)));
+      if (it != paint.end())
+        return it->second;
+    }
     int id = 0;
     float density = 1;
     if (side) {
@@ -163,8 +172,8 @@ class GrassScatter : public RefCounted {
 protected:
   static void _bind_methods() {
     ClassDB::bind_method(
-        D_METHOD("configure", "styles", "plots", "mask", "side", "cell"),
-        &GrassScatter::configure);
+        D_METHOD("configure", "styles", "plots", "mask", "side", "cell", "paint"),
+        &GrassScatter::configure, DEFVAL(Dictionary()));
     ClassDB::bind_method(
         D_METHOD("tile", "origin", "heights", "density", "seed", "rank_limit"),
         &GrassScatter::tile, DEFVAL(1.f));
@@ -174,12 +183,22 @@ protected:
 public:
   // A configured layout is immutable. New settings get a new object.
   bool configure(Array styles, Array plots, PackedByteArray mask, int side,
-                 float cell) {
+                 float cell, Dictionary paint) {
     if (!layout.styles.empty() || side < 0 || side > 16384 ||
         mask.size() != 2 * side * side || !(cell >= .1f && cell <= 256) ||
         styles.is_empty() || styles.size() > 255)
       return false;
     Layout l;
+    for (const Variant &key : paint.keys()) {
+      if (key.get_type() != Variant::VECTOR2I || paint[key].get_type() != Variant::VECTOR2)
+        return false;
+      Vector2i at = key;
+      Vector2 value = paint[key];
+      if (!value.is_finite() || value.x < 0 || value.x > 1 || value.y < 0 ||
+          value.y >= styles.size() || std::floor(value.y) != value.y)
+        return false;
+      l.paint.emplace(cell_key(at.x, at.y), Site{value.x, int(value.y)});
+    }
     l.mask = mask;
     l.side = side;
     l.cell = cell;

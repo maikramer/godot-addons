@@ -5,3 +5,4 @@ reloadable = false
 
 [libraries]
 linux.x86_64 = "res://addons/godot_grass/bin/libgodot_grass.so"
+windows.x86_64 = "res://addons/godot_grass/bin/libgodot_grass.dll"

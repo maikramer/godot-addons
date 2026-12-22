@@ -5,3 +5,4 @@ reloadable = false
 
 [libraries]
 linux.x86_64 = "res://addons/godot_elements/bin/libgodot_elements.so"
+windows.x86_64 = "res://addons/godot_elements/bin/libgodot_elements.dll"

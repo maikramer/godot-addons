@@ -23,3 +23,11 @@ if [ -n "${FLORA_AUTHORED_DATA:-}" ]; then
     mkdir -p "$dest/data/flora_templates"
     cp "$FLORA_AUTHORED_DATA"/*.flora "$dest/data/flora_templates/"
 fi
+
+# Shared editor controls and viewport input.
+mkdir -p "$dest/addons/world_tools"
+cp -R --remove-destination ../world_tools/. "$dest/addons/world_tools/"
+# Present after tools/windows.sh at the root of godot-addons.
+if [ -f addons/godot_flora/bin/libgodot_flora.dll ]; then
+    cp addons/godot_flora/bin/libgodot_flora.dll "$dest/addons/godot_flora/bin/"
+fi

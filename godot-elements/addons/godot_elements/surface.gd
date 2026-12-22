@@ -1,3 +1,4 @@
+@tool
 extends RefCounted
 class_name ElementsSurface
 ## Rolling tracks in world coordinates, recentred without GPU readback.

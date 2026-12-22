@@ -5,3 +5,4 @@ reloadable = false
 
 [libraries]
 linux.x86_64 = "res://addons/godot_flora/bin/libgodot_flora.so"
+windows.x86_64 = "res://addons/godot_flora/bin/libgodot_flora.dll"

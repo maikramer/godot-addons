@@ -14,3 +14,11 @@ mv "$target/bin/$lib.tmp" "$target/bin/$lib"
 if [ -f "$dest/.godot/extension_list.cfg" ] && ! grep -qF res://addons/godot_elements/elements.gdextension "$dest/.godot/extension_list.cfg";then
     printf '%s\n' res://addons/godot_elements/elements.gdextension >> "$dest/.godot/extension_list.cfg"
 fi
+
+# Shared editor controls and viewport input.
+mkdir -p "$dest/addons/world_tools"
+cp -R --remove-destination ../world_tools/. "$dest/addons/world_tools/"
+# Present after tools/windows.sh at the root of godot-addons.
+if [ -f addons/godot_elements/bin/libgodot_elements.dll ]; then
+    cp addons/godot_elements/bin/libgodot_elements.dll "$dest/addons/godot_elements/bin/"
+fi

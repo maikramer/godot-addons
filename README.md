@@ -14,7 +14,8 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 
 ## Estrutura comum
 
-- `addons/godot_<nome>/`: a única parte que vai para o jogo.
+- `addons/godot_<nome>/` contém o módulo instalado no jogo.
+- Os painéis de Flora, Elements, Grass e Fence compartilham [world_tools](world_tools/). O instalador de cada pacote copia esse diretório para `addons/world_tools/`. Nos projetos de demonstração, o diretório é um link relativo. Habilite o plugin correspondente em Projeto → Configurações do projeto → Plugins. [Guia das ferramentas](../VaelGo/docs/WORLD_TOOLS.md).
 - `native/` contém o código C++ e a integração via godot-cpp. Os scripts de jogo e do editor usam GDScript.
 - `tests/`, `demo/`, `docs/`: testes, demonstração e documentação.
 - `tools/build.sh` compila. `tools/install.sh <projeto>` copia o addon para um jogo.
@@ -27,3 +28,7 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 - Nada do VaelGo entra num pacote. O que é próprio do jogo fica em `VaelGo/game/`, `elements/`, `flora/` e `fences/`.
 - `VaelGo/tools/build.sh` compila e instala todos os pacotes.
 - Bibliotecas de terceiros, como a LimboAI, ficam só em `VaelGo/addons/`. A lista está em [GAME.md](../VaelGo/docs/GAME.md).
+
+## Windows
+
+`tools/windows.sh` compila todos os módulos para Windows x86-64 a partir do Linux e copia as DLLs para o VaelGo. Na primeira vez baixa o llvm-mingw para `.build/`.
