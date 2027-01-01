@@ -9,7 +9,7 @@ void weather_surface(inout vec3 base, inout float rough, inout float metal, floa
  float porous=rough*(1.-.4*soaked*phi);
  rough=mix(porous,min(.1,porous),(1.-phi)*soaked+phi*drenched);
  rough=mix(rough,.02,puddle);
- base=mix(base,vec3(.80,.83,.88),snow);
+ base=mix(base,vec3(.56,.63,.73),snow);
  rough=mix(rough,.9,snow);
  metal*=1.-snow;
 }

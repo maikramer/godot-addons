@@ -18,6 +18,8 @@ uniform float rain;
 uniform samplerCube cloud_probe : filter_linear;
 uniform float probe_gain=0.;
 uniform float moon_halo;
+// Light that the ground gives back to what stands on it. Only the ambient capture sees it.
+uniform vec3 ground_bounce = vec3(.031,.046,.052);
 
 vec3 sky_gradient(vec3 d) {
  float day=light_state.x;
@@ -131,6 +133,7 @@ void sky(){
   }
   bg=mix(bg,vec3(.49,.57,.68)*(.033+light_state.x),air.z*(.6+.4*pow(1.-abs(d.y),2.)));
   bg+=vec3(.37,.45,.61)*air.w;
-  COLOR=mix(vec3(.031,.046,.052)*(.12+light_state.x),bg,smoothstep(-.20,-.015,d.y));
+  vec3 below=AT_CUBEMAP_PASS ? ground_bounce : vec3(.031,.046,.052);
+  COLOR=mix(below*(.12+light_state.x),bg,smoothstep(-.20,-.015,d.y));
  }
 }

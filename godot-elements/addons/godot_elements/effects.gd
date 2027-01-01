@@ -12,6 +12,7 @@ var blockers: Array[Vector4] = []
 var bolts: Array[Dictionary] = []
 var sounds: Array[Dictionary] = []
 var flash := 0.
+var flash_scale := 1.  ## How much lightning brightens the world. 0 keeps the bolts and drops the flicker.
 var timer := 0.
 var ground: Callable
 
@@ -94,7 +95,7 @@ func advance(
 				power += b.shape.amplitudes[j] * exp(-t / .04343)
 		b.t += dt
 		b.mat.albedo_color = Color(7., 8., 10.) * power
-		flash = maxf(flash, power)
+		flash = maxf(flash, power * flash_scale)
 		if b.t > b.shape.times[-1] + .38:
 			b.node.queue_free()
 			bolts.remove_at(i)

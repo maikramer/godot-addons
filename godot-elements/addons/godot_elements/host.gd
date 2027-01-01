@@ -99,7 +99,7 @@ func apply(mat: ShaderMaterial) -> void:
 	mat.set_shader_parameter(
 		"pressure_center", Vector3(_center.x, _center.y, float(_track != null))
 	)
-	if _track:
+	if _track and mat.get_shader_parameter("pressure") != _track:
 		mat.set_shader_parameter("pressure", _track)
 
 

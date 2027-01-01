@@ -18,10 +18,14 @@ var _step := 1.
 func imprint(position: Vector3, yaw: float) -> void:
 	if imprint_hook.is_valid():
 		imprint_hook.call(position, yaw)
+	_record(position, yaw)
+	_dirty = true
+
+
+func _record(position: Vector3, yaw: float) -> void:
 	stamps.append(Vector4(position.x, position.z, yaw, _time))
 	if stamps.size() > 96:
 		stamps.pop_front()
-	_dirty = true
 
 
 func follow(p: Vector3, dt: float, walking: bool) -> void:
@@ -45,6 +49,12 @@ func follow(p: Vector3, dt: float, walking: bool) -> void:
 	if not _dirty:
 		return
 	tracks.fill(Color.BLACK)
+	_paint()
+	texture.update(tracks)
+	_dirty = false
+
+
+func _paint() -> void:
 	for s in stamps:
 		var pos := (Vector2(s.x, s.y) - center) / WIDTH * RES + Vector2.ONE * RES * .5
 		if pos.x < 4 or pos.x >= RES - 4 or pos.y < 4 or pos.y >= RES - 4:
@@ -55,8 +65,6 @@ func follow(p: Vector3, dt: float, walking: bool) -> void:
 				var strength := 1. - smoothstep(.63, 1.1, local.length())
 				if strength > 0.:
 					tracks.set_pixel(int(pos.x) + dx, int(pos.y) + dy, Color(strength, 0., 0.))
-	texture.update(tracks)
-	_dirty = false
 
 
 func apply(mat: ShaderMaterial, sky: Node) -> void:
@@ -71,8 +79,11 @@ func apply(mat: ShaderMaterial, sky: Node) -> void:
 		"elements_cover", Vector4(data.wetness, data.snow_cover, sky.rain, data.dust)
 	)
 	mat.set_shader_parameter("elements_sky", Vector4(offset.x, offset.y, data.cloud_cover, shadow))
-	mat.set_shader_parameter("elements_field", sky.volume)
-	mat.set_shader_parameter("elements_trail", texture)
+	# Sending a texture again, even the same one, makes the renderer rebuild every texture binding of
+	# the material. On layered terrain that cost milliseconds per update.
+	for pair: Array in [["elements_field", sky.volume], ["elements_trail", texture]]:
+		if mat.get_shader_parameter(pair[0]) != pair[1]:
+			mat.set_shader_parameter(pair[0], pair[1])
 	mat.set_shader_parameter("trail_center", center)
 	if is_instance_valid(sky.simulation) and sky.simulation.has_method("apply"):
 		sky.simulation.apply(mat)

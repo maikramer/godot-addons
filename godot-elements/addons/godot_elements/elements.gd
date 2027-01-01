@@ -53,6 +53,12 @@ var profile: String = "Temperate"
 var weather: String = "Auto"
 @export_enum("Baixa", "Média", "Alta") var quality := 1
 @export_range(0., 1., .01) var sky_diffuse := .3
+## How much of the ambient light comes from the sky's directions instead of one flat colour.
+@export_range(0., 1., .01) var sky_ambient := 0.
+@export_color_no_alpha var ground_bounce := Color(.031, .046, .052)
+@export_range(.25, 4., .01) var brightness := 1.
+## Daytime density of the volumetric fog. It thins out at night, when lamps would fill it. Zero leaves it alone.
+@export_range(0., .05, .0005) var beams := 0.
 @export_group("Iluminação noturna")
 @export var moon_gain := 20000.
 @export var night_sky_gain := 3000000.
@@ -133,7 +139,7 @@ func activate() -> void:
 	if _visual:
 		_setup_sky()
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_sky_contribution = 0.
+	env.ambient_light_sky_contribution = sky_ambient
 	env.fog_enabled = true
 	env.fog_sky_affect = 0.
 	env.fog_aerial_perspective = .24
@@ -187,6 +193,7 @@ func _setup_sky() -> void:
 	volume = ImageTexture3D.new()
 	volume.create(Image.FORMAT_R8, 64, 64, 64, false, slices)
 	horizon.set_shader_parameter("vapour", volume)
+	horizon.set_shader_parameter("ground_bounce", Vector3(ground_bounce.r, ground_bounce.g, ground_bounce.b))
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	sky.radiance_size = Sky.RADIANCE_SIZE_256
@@ -375,7 +382,12 @@ static func vec(a: Array, i := 0) -> Vector3:
 
 
 static func orient(lamp: DirectionalLight3D, v: Vector3) -> void:
-	lamp.global_basis = Basis.looking_at(-v, Vector3.RIGHT if absf(v.y) > .9999 else Vector3.UP)
+	var orientation := Basis.looking_at(-v, Vector3.RIGHT if absf(v.y) > .9999 else Vector3.UP)
+	if lamp.is_inside_tree():
+		lamp.global_basis = orientation
+	else:
+		# Offline lighting queries use standalone lights without a world transform.
+		lamp.basis = orientation
 
 
 func _light_scene(s: Dictionary, cam: Camera3D) -> void:
@@ -405,13 +417,15 @@ func _light_scene(s: Dictionary, cam: Camera3D) -> void:
 		Color(.99, .75, .64), twilight * .46
 	)
 	env.ambient_light_energy = diffuse + bounce + floor_light + .105 * twilight + fx.flash * 1.6
-	env.tonemap_exposure = pow(2., (float(s.ev) - ev) * .22)
+	env.tonemap_exposure = brightness * pow(2., (float(s.ev) - ev) * .22)
 	var haze := clampf(350. / state.visibility_m, 0., 1.)
 	var tint := Color(.74, .84, .96).lerp(Color(.99, .60, .38), twilight * .74).lerp(
 		Color(.24, .32, .52), night
 	)
 	tint = tint.lerp(biome_tint, biome_tint.a * .38).lerp(Color(.79, .59, .39), state.dust)
 	env.fog_density = maxf(maxf(.0, _base_fog + fog_offset), 3.912 / maxf(1., state.visibility_m))
+	if beams > 0.:
+		env.volumetric_fog_density = beams * lerpf(.04, 1., day) * (1. - .7 * rain)
 	env.fog_light_color = Color(tint.r, tint.g, tint.b)
 	env.fog_light_energy = (.078 + .86 * day + .22 * twilight) * (1. - .5 * rain) + fx.flash
 	if not horizon:
