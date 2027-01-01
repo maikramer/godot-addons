@@ -359,6 +359,17 @@ PackedByteArray growth_table(String key, float age, float mature,
   return a.to_byte_array();
 }
 } // namespace
+static void add_switches(Dictionary &p, const Dictionary &q) {
+  // Parse categorical switches once, outside the per-vertex generation loops.
+  String format = q.get("format", "ron");
+  if (format != "yaml")
+    format = "ron";
+  Fields features(p[format], format == "yaml");
+  Dictionary switches;
+  for (auto &[key, value] : features.scalar)
+    switches[String(key.c_str())] = String(value.c_str());
+  p["switches"] = switches;
+}
 Dictionary generate(const Dictionary &q, Dictionary &cache) {
   String op = q.get("op", "");
   for (auto field :
@@ -390,6 +401,8 @@ Dictionary generate(const Dictionary &q, Dictionary &cache) {
   String key;
   bool exact = false;
   Dictionary p = parameters(q, cache, key, exact);
+  if (!p.has("error") && op == "params" && bool(q.get("switches", false)))
+    add_switches(p, q);
   if (p.has("error") || op == "params")
     return p;
   float age = q.get("age", -1.f), mature = p["mature"];
@@ -423,15 +436,7 @@ Dictionary generate(const Dictionary &q, Dictionary &cache) {
     r.erase("fields");
     r.erase("ron");
     r.erase("yaml");
-    // Parse categorical switches once, outside the per-vertex generation loops.
-    String format = q.get("format", "ron");
-    if (format != "yaml")
-      format = "ron";
-    Fields features(p[format], format == "yaml");
-    Dictionary switches;
-    for (auto &[key, value] : features.scalar)
-      switches[String(key.c_str())] = String(value.c_str());
-    p["switches"] = switches;
+    add_switches(p, q);
     grow(r, p, q);
     surfaces = r["surfaces"];
   }

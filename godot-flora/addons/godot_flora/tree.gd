@@ -43,6 +43,7 @@ var preset: String = "oak"
 @export var rate: float = 0.
 @export var gpu_growth := true
 @export var lod_distances := Vector3(45, 110, 260)
+@export var adaptive_lod := true
 @export var shadow_distance := 90.
 @export_group("Ambiente")
 ## Landscape brushes opt in to the host's surface and weather.
@@ -97,6 +98,29 @@ func options() -> Dictionary:
 
 func describe() -> Dictionary:
 	return library.kernel.generate(options())
+
+
+## Called on a detached instance. No meshes, shaders or template variants.
+func _c3d_export(station: Dictionary = {}) -> Dictionary:
+	if not species_file.is_empty() and not FileAccess.file_exists(species_file):
+		return {"error": "Missing species file " + species_file}
+	var query := options() if station.is_empty() else station.duplicate()
+	query.switches = true
+	var p: Dictionary = library.kernel.generate(query)
+	if p.has("error"):
+		return p
+	if not p.has("switches"):
+		return {"error": "Rebuild the godot-flora extension for procedural export"}
+	var traits: Dictionary = p.switches
+	return {
+		"kind": "flora.v1", "seed": p.seed, "fields": p.fields, "under": p.under,
+		"shape": traits.get("branches.crown_shape", ""),
+		"leaves": traits.get("foliage.enabled", "true") == "true",
+		"wood": (wood_color if wood_color.a > 0. else Lib.rgb(p.wood)).to_rgba32() >> 8,
+		"leaf": (leaf_color if leaf_color.a > 0. else Lib.rgb(p.leaf)).to_rgba32() >> 8,
+		"age": age, "mature": p.mature, "rate": rate,
+		"header": ProjectSettings.globalize_path("res://addons/godot_flora/branching.h"),
+	}
 
 
 func save_species(path: String) -> Error:
@@ -180,6 +204,11 @@ func _process(dt: float) -> void:
 			if camera.projection == Camera3D.PROJECTION_ORTHOGONAL
 			else camera.global_position.distance_to(global_position)
 		)
+		var shadow_d := d
+		var projection := Lib.lod_factor(camera) if adaptive_lod else 0.
+		if projection > 0.:
+			var dimensions := global_basis.get_scale().abs()
+			d /= clampf(result.extent * dimensions[dimensions.max_axis_index()] * projection, .4, 1.)
 		var lod := (
 			int(d >= lod_distances.x)
 			+ int(d >= lod_distances.y)
@@ -188,7 +217,7 @@ func _process(dt: float) -> void:
 		_visual.mesh = result.meshes[mini(lod, result.meshes.size() - 1)]
 		_visual.cast_shadow = (
 			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			if d < shadow_distance
+			if shadow_d < shadow_distance
 			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		)
 	if follow_landscape and not landscape_weather.is_empty():

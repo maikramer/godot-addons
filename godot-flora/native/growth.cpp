@@ -1,4 +1,4 @@
-#include "geometry.hpp"
+#include "foliage.hpp"
 #include "random.hpp"
 #include <algorithm>
 #include <array>
@@ -28,13 +28,17 @@ struct Node {
   float length, base, tip, attach, ratio;
   float birth = 0, duration = 1, progress = 1, thickness = 1;
   Vector3 origin{};
+  float phase = 0, flush = 1;
   bool terminal = true, strand = false;
 };
 struct Tree {
   int32_t seed;
   Random rng;
   std::map<std::string, float, std::less<>> values;
-  String shape, leaf_style;
+  String shape, leaf_style, placement, orientation, fruit_shape;
+  bool collars, pointed, crown_density, scanned, maple, japanese;
+  float lean, bend, wave, floor_y, clearance, leaf_threshold;
+  Vector3 trunk_phase;
   bool leader, leader_branches, split_enabled, undergrowth;
   std::vector<Node> nodes;
   float height, radius, maturity;
@@ -58,6 +62,17 @@ struct Tree {
     Dictionary traits = p["switches"];
     shape = traits.get("branches.crown_shape", "");
     leaf_style = traits.get("foliage.style", "");
+    scanned = p["scan"].get_type() == Variant::STRING;
+    japanese = scanned && p["scan"] == "JapaneseMaple";
+    maple = japanese || (scanned && p["scan"] == "Maple");
+    placement = traits.get("foliage.placement", "");
+    orientation = traits.get("foliage.orientation", "");
+    fruit_shape = p["fruit"].get_type() == Variant::NIL
+                      ? String()
+                      : String(p["fruit_shape"]);
+    crown_density = traits.get("foliage.use_crown_density", "false") == "true";
+    collars = traits.get("mesh.collar_enabled", "false") == "true";
+    pointed = traits.get("trunk.termination", "") == "PointedTip";
     leader = traits.get("trunk.termination", "") == "LeaderBranch";
     leader_branches =
         traits.get("trunk.leader_has_branches", "false") == "true";
@@ -68,6 +83,15 @@ struct Tree {
     fruit = p["fruit"].get_type() != Variant::NIL;
     flowers = p["bloom"].get_type() != Variant::NIL;
 
+    // A 32-bit seed cast to float can swallow a whole turn of the curve.
+    Random curves(seed, 0x43555256u);
+    trunk_phase = Vector3(curves.unit(), curves.unit(), curves.unit()) * tau;
+    lean = f("trunk.randomness") * height * .38f;
+    bend = f("branches.gravity_strength") * (1 - f("branches.stiffness"));
+    wave = f("branches.sinuosity") * .065f;
+    floor_y = f("branches.floor_level");
+    clearance = f("branches.strands.clearance");
+    leaf_threshold = f("growth.leaf_threshold");
     nodes.reserve(256);
   }
   float trunk_radius(float t) const {
@@ -75,22 +99,25 @@ struct Tree {
                         powf(unit(t), std::max(.001f, f("trunk.taper_curve"))));
   }
   Vector3 trunk_at(float t) const {
-    float s = f("trunk.randomness") * t * height * .3f;
-    return {s * sinf(t * pi + seed * .1f), height * t,
-            s * cosf(t * 2.718281828f + seed * .2f)};
+    float s = lean * t;
+    return {s * (sinf(t * pi + trunk_phase.x) +
+                 .22f * sinf(t * tau + trunk_phase.z)),
+            height * t, s * cosf(t * pi + trunk_phase.y)};
   }
   Vector3 point(const Node &n, float t) const {
     if (n.parent < 0)
       return trunk_at(t);
-    float bend =
-        f("branches.gravity_strength") * (1.f - f("branches.stiffness")) * .55f;
-    float wave = sinf(t * tau + seed * .01f) * sinf(t * pi) *
-                 f("branches.sinuosity") * .065f;
-    auto position =
+    // Weeping boughs arch first. Hanging strands already point downwards,
+    // so applying the parent's gravity again would bury them in the ground.
+    float sag = n.strand || n.depth == 0 ? 0 : bend * (.18f + .045f * n.depth);
+    float sway = sinf(t * tau + n.phase) * sinf(t * pi) * wave;
+    Vector3 position =
         n.start +
-        (n.dir * t - up * (bend * t * t) + side(n.dir) * wave) * n.length;
+        (n.dir * t - up * (sag * t * t) + side(n.dir) * sway) * n.length;
+    if (n.strand)
+      position.y = std::max(clearance, position.y);
     if (floor)
-      position.y = std::max(f("branches.floor_level"), position.y);
+      position.y = std::max(floor_y, position.y);
     return position;
   }
   int add(Node n) {
@@ -104,6 +131,7 @@ struct Tree {
                        : parent.duration * f("growth.child_duration_scale");
       n.duration = std::max(.001f, std::min(maturity - n.birth, n.duration));
     }
+    n.phase = Random(seed, 0x424e0000u + nodes.size()).unit() * tau;
     nodes.push_back(n);
     return int(nodes.size()) - 1;
   }
@@ -117,19 +145,24 @@ struct Tree {
   }
   void subs(int index) {
     auto parent = nodes[index];
-    if (parent.depth >= std::min(8.f, f("branches.recursion")) ||
+    // Recursion counts generations *after* the primary boughs.
+    if (std::max(1, parent.depth) > std::min(8.f, f("branches.recursion")) ||
         parent.length <= .001f)
       return;
-    for (int i = 0;
-         i < f("branches.sub_branch_count") && nodes.size() < max_nodes; ++i) {
+    int count = int(f("branches.sub_branch_count"));
+    float turn = range(0, tau);
+    for (int i = 0; i < count && nodes.size() < max_nodes; ++i) {
       if (f("branches.break_chance") > 0 &&
           rng.unit() < f("branches.break_chance"))
         continue;
-      float t = range(.3f, .8f), bias = f("branches.sub_branch_position_bias");
-      t = mix(t, bias > 0 ? .8f : .3f, fabsf(bias));
+      float t = .23f + .7f * (i + range(.1f, .9f)) / count;
+      float bias = f("branches.sub_branch_position_bias");
+      t = mix(t, bias > 0 ? .93f : .23f, .65f * fabsf(bias));
       Vector3 tangent =
           (point(parent, t + .01f) - point(parent, t - .01f)).normalized();
-      float span = range(30, 60) * rad, rotation = range(0, tau);
+      float span = range(32, 64) * rad;
+      float rotation =
+          turn + i * f("branches.phyllotaxis_angle") * rad + range(-.3f, .3f);
       Vector3 offset = radial(tangent, rotation);
       float length = parent.length * f("branches.sub_branch_scale") *
                      (1 - f("branches.apical_dominance") * parent.ratio * .4f);
@@ -137,6 +170,7 @@ struct Tree {
       auto direction = [&](float sign) {
         Vector3 v = tangent * cosf(span) + offset * (sign * sinf(span));
         v.y *= 1 - f("branches.flatness");
+        v.y += f("branches.up_attraction") * .55f;
         return v.normalized();
       };
       Vector3 dir = direction(1);
@@ -157,77 +191,38 @@ struct Tree {
       subs(add(branch));
     }
   }
-  float crown(float t) const {
-    if (shape == "Conical")
-      return 1 - .8f * t;
-    if (shape == "Spherical")
-      return .2f + .8f * sinf(pi * t);
-    if (shape == "Hemispherical")
-      return .2f + .8f * sinf(.5f * pi * t);
-    if (shape == "InverseConical")
-      return .2f + .8f * t;
-    if (shape == "TaperedCylindrical")
-      return 1 - .5f * t;
-    if (shape == "Flame")
-      return t < .7f ? .3f + t : 1 - .8f * (t - .7f) / .3f;
-    return 1;
+  Branching::Shape profile() const {
+    if (shape == "Conical") return Branching::Conical;
+    if (shape == "Spherical") return Branching::Spherical;
+    if (shape == "Hemispherical") return Branching::Hemispherical;
+    if (shape == "InverseConical") return Branching::InverseConical;
+    if (shape == "TaperedCylindrical") return Branching::TaperedCylindrical;
+    if (shape == "Spreading") return Branching::Spreading;
+    if (shape == "Flame") return Branching::Flame;
+    return Branching::Other;
   }
+  float crown(float t) const { return Branching::crown(profile(), t, sinf); }
   void sprout() {
     Node base{-1, 0, {}, up, height, trunk_radius(0), trunk_radius(1), 0, 0};
     base.duration = std::max(.001f, f("growth.trunk_fraction") * maturity);
     add(base);
     std::vector<Node> primaries;
-    float start = height * f("branches.start"),
-          zone = height * f("branches.end") - start,
-          step = 1 / (f("branches.density") + .001f), angle = 0;
-    Random crown_rng(seed, 0x43524f57u);
-    float opening = crown_rng.unit() * tau,
-          breadth = mix(-.13f, .09f, crown_rng.unit()),
-          lobes = crown_rng.unit() * tau, tiers = mix(4, 7, crown_rng.unit());
-    float strength = unit(f("branches.length_variation") * 6.f) *
-                     (undergrowth ? 1.f : unit(2 - f("branches.length")));
-    for (int i = 0; i < floorf(zone / step) && i < max_nodes; ++i) {
-      float y = start + step * i + range(0, step * .5f);
-      if (y > start + zone)
-        break;
-      if (f("branches.break_chance") > 0 &&
-          rng.unit() < f("branches.break_chance"))
-        continue;
-      angle += f("branches.phyllotaxis_angle") + range(-10, 10);
-      float t = y / height, ratio = (y - start) / zone, azimuth = angle * rad;
-      float slope =
-          unit((f("branches.angle") +
-                f("branches.crown_angle_variation") * (ratio - .5f) * 30) /
-               90);
-      auto outward = Vector3(cosf(azimuth), 0, sinf(azimuth));
-      auto dir = up.lerp(outward, slope);
-      if (f("branches.flatness") > 0) {
-        dir.y *= 1 - f("branches.flatness");
-        dir.normalize();
-      }
-      Vector3 noise{range(-1, 1), range(-1, 1), range(-1, 1)};
-      dir = (dir + noise.normalized() * f("branches.randomness") +
-             up * f("branches.up_attraction"))
-                .normalized();
-      float relief = shape == "Conical"
-                         ? .18f * cosf(ratio * tiers * tau + lobes)
-                         : .12f * cosf(3 * azimuth + lobes + 2 * ratio);
-      float reach =
-          1 + strength *
-                  std::clamp(breadth + .17f * cosf(azimuth - opening) + relief,
-                             -.38f, .24f) *
-                  (1 - .5f * ratio);
-      float length = height * f("branches.length") *
-                     mix(1, crown(ratio), f("branches.crown_influence")) *
-                     (1 - f("branches.apical_dominance") * ratio * .5f) *
-                     range(1 - f("branches.length_variation"), 1) * reach;
-      dir.y += sinf(f("branches.angle_curve") * ratio * 30 * rad);
-      dir.normalize();
-      if (floor && y + dir.y * length < f("branches.floor_level") &&
-          dir.y < -.3f)
-        continue;
-      primaries.push_back(child(0, 1, dir, length, t, ratio, trunk_radius(t)));
-    }
+    Branching branches{height, f("branches.start"), f("branches.end"),
+        f("branches.density"), f("branches.break_chance"), f("branches.phyllotaxis_angle"),
+        f("branches.angle"), f("branches.crown_angle_variation"), f("branches.flatness"),
+        f("branches.randomness"), f("branches.up_attraction"), f("branches.length"),
+        f("branches.length_variation"), f("branches.crown_influence"),
+        f("branches.apical_dominance"), f("branches.angle_curve")};
+    branches.sprout(rng, seed, profile(), undergrowth, max_nodes, sinf, cosf,
+        [](float &x, float &y, float &z) {
+          Vector3 v = Vector3(x, y, z).normalized();
+          x = v.x; y = v.y; z = v.z;
+        },
+        [&](float t, float ratio, float x, float y, float z, float length) {
+          if (floor && t * height + y * length < f("branches.floor_level") && y < -.3f)
+            return;
+          primaries.push_back(child(0, 1, {x,y,z}, length, t, ratio, trunk_radius(t)));
+        });
     if (leader) {
       float top = trunk_radius(1);
       int leader_index = add({0,
@@ -303,6 +298,9 @@ struct Tree {
       float lag = std::min(std::max(maturity - n.duration - n.birth, 0.f),
                            f("growth.thickening_lag"));
       n.thickness = age < 0 ? 1.f : unit((age - n.birth) / (n.duration + lag));
+      float bud = unit((n.progress - leaf_threshold) /
+                       std::max(.001f, 1 - leaf_threshold));
+      n.flush = n.progress >= 1 ? 1 : bud * bud * (3 - 2 * bud);
       n.origin = n.start;
       if (n.parent >= 0) {
         auto &p = nodes[n.parent];
@@ -315,7 +313,7 @@ struct Tree {
     table.push_back({float(nodes.size()), 0, 0, 0});
     for (auto &n : nodes) {
       table.push_back(vec(n.origin, n.progress));
-      table.push_back({n.thickness, n.thickness, n.progress, -1});
+      table.push_back({n.thickness, n.thickness, n.flush, -1});
       table.insert(table.end(), 2, Vector4());
       table.push_back({0, 0, 0, n.progress > 0 ? 1.f : 0.f});
     }
@@ -331,34 +329,57 @@ struct Tree {
                    3, 32);
     sides = std::max(
         3, std::min(sides, int(f("mesh.max_radial_segments", 16))) >> level);
-    int rings = std::clamp(int(index ? 2 + b.length * f("branches.sinuosity")
+    int roots = index ? 0 : int(f("trunk.root_flare_count"));
+    float spread = f("trunk.root_flare_spread");
+    float root_zone = f("trunk.root_flare_height");
+    bool buttress = roots && spread > 0 && root_zone > 0 && level < 2;
+    if (buttress)
+      sides = std::max(sides, std::min(32, roots * (level ? 2 : 4)));
+    int rings = std::clamp(int(index ? 3 + b.length * f("branches.sinuosity")
                                      : f("trunk.height_segments")) >>
                                level,
                            1, 48);
+    // Allocate two early rings to the buttress and one to a branch collar.
+    float neck = index && b.depth && collars && !level
+                     ? std::min(.4f, b.base * f("mesh.collar_length") /
+                                         std::max(.001f, b.length))
+                     : 0;
+    int extra = buttress ? 2 : int(neck > 0);
+    float twist = f(index ? "branches.twist" : "trunk.twist") * rad;
     int first = surface.positions.size();
-    for (int j = 0; j <= rings; ++j) {
-      float t = float(j) / rings;
+    Vector3 along = side(b.dir);
+    for (int j = 0; j <= rings + extra; ++j) {
+      float t = float(j) / (rings + extra);
+      if (buttress) {
+        float zone = std::min(root_zone, .45f);
+        t = j < 2 ? j * .38f * zone : mix(zone, 1, float(j - 2) / rings);
+      } else if (neck > 0)
+        t = j == 0 ? 0 : mix(neck, 1, float(j - 1) / rings);
       Vector3 axis = point(b, t) - b.start;
       Vector3 tangent =
           (point(b, t + .005f) - point(b, t - .005f)).normalized();
       if (tangent.is_zero_approx())
-        tangent = up;
+        tangent = b.dir;
       float radius = index ? mix(b.base, b.tip, t) : trunk_radius(t);
-      float twist = f(index ? "branches.twist" : "trunk.twist") * t * rad;
-      auto normal_base = side(b.dir);
-      auto along =
-          (normal_base - tangent * normal_base.dot(tangent)).normalized();
+      if (neck > 0 && !j)
+        radius *= 1.38f;
+      if (pointed && !index && j == rings + extra)
+        radius *= .04f;
+      // Transport the previous frame through bends without flipping the UV
+      // seam.
+      along = (along - tangent * along.dot(tangent)).normalized();
+      if (along.is_zero_approx())
+        along = side(tangent);
+      Vector3 across = tangent.cross(along);
       for (int k = 0; k <= sides; ++k) {
         float u = float(k) / sides;
-        float a = u * tau + twist;
-        auto normal = along * cosf(a) + tangent.cross(along) * sinf(a);
+        float a = (k == sides ? 0 : u * tau) + twist * t;
+        auto normal = along * cosf(a) + across * sinf(a);
         float flare = 1;
-        if (!index && f("trunk.root_flare_count") > 0) {
-          float level =
-              unit(1 - t / std::max(.001f, f("trunk.root_flare_height")));
-          flare +=
-              level * f("trunk.root_flare_spread") *
-              powf(std::max(0.f, cosf(a * f("trunk.root_flare_count"))), 3);
+        if (roots && root_zone > 0) {
+          float weight = unit(1 - t / root_zone);
+          float ridge = std::max(0.f, cosf(roots * a));
+          flare += weight * weight * spread * ridge * ridge;
         }
         Vector3 off = normal * (radius * flare);
         Vertex v{b.origin + axis * b.progress + off * b.thickness,
@@ -376,8 +397,25 @@ struct Tree {
         }
       }
     }
-    if (b.terminal) {
-      int end = first + rings * (sides + 1);
+    if (buttress) {
+      // The changing root radius also changes the normal, especially between
+      // ribs.
+      for (int j = 0; j < 2; ++j) {
+        int base = first + j * (sides + 1);
+        for (int k = 0; k < sides; ++k) {
+          auto &p = surface.positions;
+          Vector3 ring =
+              p[base + (k + 1) % sides] - p[base + (k + sides - 1) % sides];
+          Vector3 rise = p[base + k + sides + 1] - p[base + k];
+          Vector3 normal = ring.cross(rise).normalized();
+          if (!normal.is_zero_approx())
+            surface.normals[base + k] = normal;
+        }
+        surface.normals[base + sides] = surface.normals[base];
+      }
+    }
+    if (b.terminal || (!index && !leader)) {
+      int end = first + (rings + extra) * (sides + 1);
       for (int j = 1; j < sides - 1; ++j)
         surface.tri(end, end + j + 1, end + j);
     }
@@ -385,77 +423,184 @@ struct Tree {
   void decorate(Surface &foliage, Surface &bloom, int index, int level,
                 int keep, bool gpu) {
     auto &b = nodes[index];
-    if (!leaves || (!b.terminal && b.tip > f("foliage.radius_threshold")) ||
-        (!index && nodes.size() > 1))
+    if (!leaves || (!index && nodes.size() > 1) || (!gpu && b.flush <= 0) ||
+        (!b.terminal && (placement == "TerminalBranches" ||
+                         b.tip > f("foliage.radius_threshold"))))
       return;
-    if (foliage.positions.size() >= 300000 || f("foliage.density") <= 0)
+    bool tips = placement == "TipClusters", palm = leaf_style == "Frond";
+    bool spray = leaf_style == "FirSpray",
+         needle = leaf_style == "NeedleCluster";
+    bool round = leaf_style == "ClusterSphere",
+         star = leaf_style == "StarBurst";
+    bool follow = orientation == "FollowBranch",
+         upward = orientation == "RandomUpward";
+    bool flat = orientation == "HorizontalSpread";
+    float density =
+        f("foliage.density") * (b.strand ? f("foliage.strand_density") : 1);
+    float size =
+        f("foliage.leaf_size") * (b.strand ? f("foliage.strand_size") : 1);
+    if (density <= 0 || size <= 0)
       return;
+    if (crown_density)
+      density *= .65f + .35f * crown(b.ratio);
+    int clusters = std::clamp(int(b.length * density + .5f), 1, 64);
+    int per = std::clamp(int(f("foliage.cluster_size")), 1, 32);
+    int count = clusters * per;
+    float droop = f("foliage.droop"),
+          rotation = f("foliage.rotation_variation");
+    float hue = f("foliage.hue_variation"),
+          contrast = f("foliage.color_variation");
+    float occlusion = f("foliage.occlusion"),
+          falloff = f("foliage.height_falloff");
+    float variation = f("foliage.leaf_size_variation"),
+          normal_bend = f("foliage.normal_bend");
+    float share = fruit ? f("foliage.fruit.share") : 0,
+          fruit_radius = f("foliage.fruit.radius");
+    float width = b.strand                                     ? .16f
+                  : leaf_style == "SingleQuad" && !undergrowth ? .23f
+                  : needle || spray ? f("foliage.needle_width") * .51f
+                  : star            ? .24f
+                  : round           ? .58f
+                                    : .44f;
+    float strand_angle = f("foliage.strand_angle") * rad;
+    // Rotate the retained member across twigs instead of always selecting
+    // blade zero. An isolated frond keeps its length even on the last LOD.
+    int stride = palm ? 1 : std::min(keep, count);
+    int first = index % stride;
+    float compensate = std::min(2.45f, sqrtf(float(stride)));
     Random random(seed, 0x4c450000u + index);
-    int clusters = std::clamp(int(b.length * f("foliage.density") *
-                                  (b.strand ? f("foliage.strand_density") : 1)),
-                              1, 64);
-    int per = std::clamp(int(f("foliage.cluster_size")), 1, 12);
-    for (int i = 0; i < clusters * per; ++i) {
-      float t = mix(.2f, 1, random.unit());
-      float phase = random.unit() * tau, azimuth = random.unit() * tau;
-      float size =
-          f("foliage.leaf_size") *
-          (1 + (random.unit() * 2 - 1) * f("foliage.leaf_size_variation")) *
-          (b.strand ? f("foliage.strand_size") : 1);
-      float brightness =
-          .25f * (1 + (random.unit() * 2 - 1) * f("foliage.color_variation"));
-      if (i % keep || foliage.positions.size() >= 300000)
+    Random crop(seed, 0x46520000u + index);
+    float turn = random.unit() * tau;
+    for (int i = 0; i < count; ++i) {
+      // Advance independent streams even for discarded blades. All levels
+      // share the same anchors, colours and phase/harvest identifiers.
+      float offset = random.unit(), phase = random.unit() * tau;
+      float scatter = random.unit() * 2 - 1, tilt = random.unit() * 2 - 1;
+      float stretch = random.unit() * 2 - 1, light = random.unit() * 2 - 1;
+      float warmth = (random.unit() * 2 - 1) * hue;
+      bool edible = crop.unit() < share && fruit_radius > 0;
+      bool flower = flowers && !edible && i % 7 == 1;
+      // An even stride must still sample both sides of a spray.
+      int slot = stride % 2 ? first : first ^ ((i / stride) & 1);
+      if (i % stride != slot)
         continue;
-      auto axis = point(b, t) - b.start;
-      auto centre = b.origin + axis * b.progress;
-      if (!level)
-        leaf_points.push_back(centre);
-      bool edible = fruit && i % 31 == 0;
-      bool flower = flowers && i % 7 == 1;
+      if (foliage.positions.size() + bloom.positions.size() +
+              Blade::max_vertices >
+          300000)
+        return;
+      float u = (i / per + .5f + (offset - .5f) * .74f) / clusters;
+      float t = tips ? .68f + .32f * u : .13f + .87f * u;
+      if (!b.depth && index && (spray || needle))
+        t = (i + .5f) / count;
+      Vector3 at = point(b, t);
+      auto axis = at - b.start;
+      auto anchor = b.origin + axis * b.progress;
+      float h = unit(at.y / height);
+      float exposure = unit(.16f + .44f * t + .4f * h);
+      float brightness = .25f * (1 + light * contrast) *
+                         (1 - occlusion * (1 - exposure) * .8f);
+      Color color(brightness * (1 + .36f * warmth), brightness,
+                  brightness * (1 - .48f * warmth),
+                  edible   ? .25f
+                  : flower ? 0.f
+                           : 1.f);
+      Blade blade{flower ? bloom : foliage,
+                  gpu,
+                  index,
+                  anchor,
+                  axis,
+                  t,
+                  b.flush,
+                  phase,
+                  color};
       if (edible) {
-        size = std::max(.035f, size * .37f);
-        if (!level)
+        float aspect = fruit_shape == "Cone"  ? 1.85f
+                       : fruit_shape == "Nut" ? 1.2f
+                                              : 1;
+        if (!level) {
+          auto centre = anchor - up * (fruit_radius * aspect * b.flush);
           fruits.push_back(Array::make(int64_t(std::bit_cast<uint32_t>(phase)),
-                                       triple(centre), size * .5f,
+                                       triple(centre), fruit_radius * b.flush,
                                        fmodf(phase * 7.31f + .137f, 1.f)));
+          blade.fruit(fruit_radius, aspect,
+                      fruit_shape == "Cone" ? .48f : .95f);
+        } else
+          blade.leaf(-up * (2 * aspect * fruit_radius),
+                     Vector3(fruit_radius, 0, 0), Vector3(0, 0, 1), true);
+        continue;
       }
-      auto &s = flower ? bloom : foliage;
-      auto dir =
-          Vector3(cosf(azimuth), .35f - f("foliage.droop"), sinf(azimuth))
-              .normalized();
-      auto across = side(dir);
-      auto normal = dir.cross(across).normalized();
-      float width =
-          leaf_style == "NeedleCluster" ? f("foliage.needle_width") : .6f;
-      if (edible)
-        width = 1;
-      float scale = size * sqrtf(float(keep));
-      std::array<Vector2, 6> corners{{{0, -.4f},
-                                      {-.5f, -.05f},
-                                      {-.36f, .37f},
-                                      {0, .6f},
-                                      {.36f, .37f},
-                                      {.5f, -.05f}}};
-      int first = s.positions.size();
-      for (auto corner : corners) {
-        Vector3 off = (dir * corner.y + across * (corner.x * width)) * scale;
-        auto n = (normal + up * f("foliage.normal_bend") * .5f).normalized();
-        Vertex v{centre + off * b.progress,
-                 n,
-                 {corner.x + .5f, .6f - corner.y},
-                 {1, unit(.55f + t * .45f)},
-                 {brightness, brightness, brightness,
-                  flower   ? 0.f
-                  : edible ? .25f
-                           : 1.f},
-                 vec(off, phase)};
-        v.tag = {float(index), 1, 0, 0};
-        v.axis = vec(axis, t);
-        v.offset = vec(off);
-        s.add(v, gpu);
+      if (!level && !flower)
+        leaf_points.push_back(anchor);
+      Vector3 tangent =
+          (point(b, t + .005f) - point(b, t - .005f)).normalized();
+      if (tangent.is_zero_approx())
+        tangent = b.dir;
+      float azimuth = turn + i * 2.39996323f + scatter * rotation;
+      Vector3 ray(cosf(azimuth), 0, sinf(azimuth));
+      Vector3 dir;
+      if (!b.depth && index && (spray || needle))
+        dir = ray * (1.2f - t) + up * (.35f + .65f * t);
+      else if (b.strand)
+        dir = ray * sinf(strand_angle + tilt * .28f) -
+              up * cosf(strand_angle + tilt * .28f);
+      else if (palm)
+        dir = b.dir + ray * rotation + up * (tilt * .38f);
+      else if (spray || needle) {
+        Vector3 fan = side(tangent);
+        float sign = (i % 2 ? 1.f : -1.f);
+        dir = tangent * (.5f + .42f * offset) + fan * sign +
+              up * ((spray ? -.28f : .12f) + tilt * .58f - droop);
+      } else if (follow)
+        dir =
+            tangent + radial(tangent, azimuth) * (.36f + rotation) - up * droop;
+      else {
+        dir = ray + up * ((upward ? .87f
+                           : flat ? .08f
+                                  : .34f) +
+                          tilt * (flat ? .24f : .86f) - droop);
+        if (!flat && !upward)
+          dir += tangent * (round ? .26f : .52f);
       }
-      for (int j = 1; j < 5; ++j)
-        s.tri(first, first + j + 1, first + j);
+      dir.normalize();
+      Vector3 across = side(dir);
+      if (palm) {
+        blade.frond(dir, across, size * (1 + variation * stretch), droop,
+                    level);
+        continue;
+      }
+      // Roll broad leaves out of the horizontal plane. Bend shading normals
+      // towards the sky and the outside of the crown for softer clumps.
+      float roll = rotation * scatter * 1.5f;
+      across = across * cosf(roll) + dir.cross(across) * sinf(roll);
+      Vector3 normal = across.cross(dir).normalized();
+      if (normal.y < 0)
+        normal = -normal;
+      normal = (normal + (up + ray * .42f) * normal_bend).normalized();
+      float length = size * (1 + variation * stretch) *
+                     (1 - falloff * (1 - h) * .6f) * compensate;
+      if (spray || needle) {
+        // Shorter towards branch tips. Cap the size of individual distant
+        // sprays so one coarse diamond cannot dominate the treetop.
+        length *= (1.57f - .33f * t) * (level == 2 ? .79f : 1.f);
+      }
+      if (round)
+        length *= 1.28f;
+      if (flower)
+        length *= .62f;
+      if (floor && dir.y < 0)
+        length =
+            std::min(length, std::max(.001f, at.y - floor_y) / (.12f - dir.y));
+      if (!flower && scanned)
+        blade.tile = std::min(3, int(phase * (4.f / tau)));
+      if (flower && level < 2)
+        blade.blossom(dir * length, across, normal);
+      else if (!flower && (spray || needle))
+        blade.spray(dir * length, across * (length * width), normal);
+      else if (!flower && !level && maple)
+        blade.maple(dir * length, across * (length * .59f), normal, japanese);
+      else
+        blade.leaf(dir * length, across * (length * width), normal,
+                   level || b.strand || needle || leaf_style == "SingleQuad");
     }
   }
   void describe(Dictionary &r) {
@@ -487,6 +632,8 @@ struct Tree {
 void grow(Dictionary &r, const Dictionary &p, const Dictionary &q) {
   Tree t(p);
   t.sprout();
+  r["needle_spray"] =
+      t.leaf_style == "FirSpray" || t.leaf_style == "NeedleCluster";
   String op = q["op"];
   bool gpu = op == "gpu";
   t.advance(q.get("age", -1.f));
@@ -507,14 +654,23 @@ void grow(Dictionary &r, const Dictionary &p, const Dictionary &q) {
                           : std::clamp(int(q.get(level == 1 ? "keep1" : "keep2",
                                                  level == 1 ? 3 : 8)),
                                        1, 1024);
+    bool keep_boughs = level && !q.has(level == 1 ? "min1" : "min2");
     Surface wood, foliage, bloom;
     for (size_t i = 0; i < t.nodes.size(); ++i) {
       const auto &n = t.nodes[i];
-      if (!i || (n.base >= minimum && n.progress > 0))
+      // Thin leaders and primary boughs still support whole clumps in winter.
+      bool structural = keep_boughs && n.depth <= 1;
+      if (!i || ((structural || n.base >= minimum) && n.progress > 0))
         t.wood(wood, i, level, gpu);
       if (n.progress > 0)
         t.decorate(foliage, bloom, i, level, keep, gpu);
     }
+    // Endpoints alone miss root ridges, arching limbs and long fronds.
+    for (const auto *surface : {&wood, &foliage, &bloom})
+      for (auto position : surface->positions) {
+        t.low = t.low.min(position);
+        t.high = t.high.max(position);
+      }
     surfaces[4 * level] = wood.build();
     surfaces[4 * level + 1] = foliage.build();
     surfaces[4 * level + 2] = bloom.build();

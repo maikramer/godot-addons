@@ -38,6 +38,30 @@ struct Boundary {
     }
     return result;
   }
+  // Each half of a notch traces an open arc on the bark. Close it along
+  // the crease or the triangle fan leaves a window through the trunk.
+  void close_notch(float y) {
+    Vector3 along = normal.cross(Vector3(0, 1, 0));
+    float low = INFINITY, high = -INFINITY;
+    Vector3 left, right;
+    for (auto &[a, b] : edges) {
+      for (auto p : {a, b}) {
+        if (std::abs(p.y - y) > .00001f)
+          continue;
+        float x = along.dot(p);
+        if (x < low) {
+          left = p;
+          low = x;
+        }
+        if (x > high) {
+          right = p;
+          high = x;
+        }
+      }
+    }
+    if (high > low)
+      edges.emplace_back(left, right);
+  }
   void cap(Surface &faces) {
     if (edges.empty())
       return;
@@ -175,8 +199,11 @@ void cut(Array surfaces, const Dictionary &q) {
       emit(polygon);
     }
   }
-  for (auto &b : boundaries)
+  for (auto &b : boundaries) {
+    if (notch)
+      b.close_notch(y);
     b.cap(faces);
+  }
   surfaces[0] = wood.build();
   surfaces[3] = faces.build();
 }

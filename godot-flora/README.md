@@ -10,6 +10,8 @@ Abra `demo/grove.tscn` e pressione F5. Também é possível executar `godot` na 
 
 Na aba **Flora**, use **Plantar árvore** em uma cena 3D. A posição inicial vem do nó selecionado ou da origem da cena. Selecione a FloraTree3D, altere um parâmetro e aplique. Ctrl+Z desfaz a alteração. O painel mostra os campos numéricos disponíveis na espécie. É possível exportar `.tree.ron` e `.tree.yaml`. O inspetor aceita um arquivo em `species_file` e acompanha alterações salvas quando `follow_file` está ligado. O arquivo tem prioridade sobre `source_ron`, que tem prioridade sobre `preset`.
 
+No pincel **Bosque**, **Variar copas por posição** usa a semente do modelo e a posição horizontal de plantio para gerar árvores diferentes. O nó guarda a semente mesmo se mudar de lugar. Desligue a opção para repetir o modelo. Em uma árvore selecionada, **Nova semente** incrementa a semente sem mudar os campos editados. Use Ctrl+Z para desfazer.
+
 ## Compilar e instalar
 
 A primeira compilação requer Git, CMake 3.22+, um compilador C++20 e acesso ao repositório do godot-cpp. Feche as instâncias que carregaram a biblioteca antes de substituí-la.
@@ -30,7 +32,19 @@ O script de build fixa o godot-cpp 10.0.1-stable. O jogo e a compilação da ext
 - [C++](native/bindings.cpp) transfere os buffers, adapta os índices de triângulos, oferece consultas espaciais em XZ e expõe a grade de fogo. [O atlas](native/atlas.cpp) rasteriza oito vistas na CPU. As camadas de madeira e copa respondem ao clima no shader.
 - [FloraLibrary](addons/godot_flora/library.gd) separa geração em WorkerThreadPool da criação de ArrayMesh e materiais na thread principal. [FloraTree3D](addons/godot_flora/tree.gd) trabalha com exemplares individuais e crescimento CPU ou GPU conforme a espécie. Idade negativa indica maturidade.
 - [FloraForest3D](addons/godot_flora/forest.gd) agrupa instâncias por variante, nível de detalhe e sombra em MultiMesh. Mantém as poses por identificador durante a entrada e a saída da área. Uma árvore com alterações individuais pode sair do lote. A câmera ortográfica escolhe o detalhe pelo zoom.
+- `batch_size` divide os dois níveis mais detalhados em quadrados de lado dado em metros. Com zero, o padrão, cada lote pode ocupar todo o bosque. Quadrados menores permitem descartar árvores fora da câmera ou das cascatas de sombra, mas podem aumentar as chamadas de desenho.
 - [Shader](addons/godot_flora/flora.gdshader) usa vento, rajada, umidade, neve, doença, fogo, floração, frutos, coloração sazonal e abertura da copa em torno da linha de visão. Os estilos Natural, Painterly e Toon usam as normais geradas pelo núcleo. A transição entre níveis dos lotes usa máscaras complementares na tela.
+
+### Forma e detalhe das árvores geradas
+
+- `branches.recursion` conta gerações depois dos ramos primários. Com 1, cada ramo primário já pode produzir ramos secundários. A posição dos ramos segue o ângulo de filotaxia, com variação dentro de intervalos ao longo do ramo pai. A base do tronco ganha anéis para as raízes e `mesh.collar_enabled` reforça as inserções de perto.
+- [Folhagem](native/foliage.hpp) usa o estilo, a orientação e a distribuição da espécie. As folhas largas têm uma nervura elevada, as frondes têm folíolos e os frutos têm volume. `foliage.fruit.share` controla a proporção de frutos. `growth.leaf_threshold` atrasa a abertura das folhas em cada ramo, tanto na CPU como na GPU.
+- Cada nível distante reduz a quantidade de folhas e simplifica as formas, mantendo os pontos de inserção das folhas retidas. O tronco e os ramos primários permanecem por padrão. Os limites explícitos `min1` e `min2` continuam disponíveis. Os três níveis compartilham um limite de 4.096 nós na estrutura da árvore e cada nível permite até 300 mil vértices de folhas, flores e frutos somados.
+- Copas mais densas aumentam a geometria de perto. Por exemplo, com `{"op":"pool","preset":"oak","seed":-178945123}`, tronco e folhas somam 29.230, 5.129 e 1.960 vértices nos três níveis. Sementes fora da biblioteca mantêm o resultado entre execuções da mesma versão, mas podem mudar de forma ao atualizar o gerador.
+
+As texturas de folhas escaneadas têm quatro amostras. Cada folha gerada usa um quadrante, com margem para a filtragem. Os bordos têm folhas lobadas de perto. Os ramos das coníferas usam dois triângulos por tufo e o shader reduz a separação entre as agulhas quando ficam menores que um pixel. Na primavera as flores próximas têm cinco pétalas. O atlas distante usa duas camadas para madeira e folhas e acrescenta uma terceira se houver flores. A chave `layers` informa a quantidade de camadas em `FloraKernel.impostor`.
+
+Em perspectiva, `adaptive_lod` ajusta os limites de distância de 40% a 100% conforme tamanho da malha, escala e campo de visão. A câmera ortográfica continua usando o zoom. A opção não altera os raios de sombras ou colisões. Nos lotes caducifólios, uma cópia da madeira de cada nível ocupa memória adicional por variante para evitar o envio da copa durante a dormência. O lote volta a usar a árvore completa ao surgirem flores ou folhas.
 
 ## Dados de referência
 
@@ -73,15 +87,24 @@ godot --headless --path ../../VaelGo -s "$PWD/tests/authored.gd"
 godot --headless -s tests/forest.gd
 godot --rendering-driver vulkan -s tests/mesh.gd
 godot --rendering-driver vulkan -s tests/render.gd
+godot --disable-vsync --resolution 1280x720 -s tests/forest_bench.gd -- --shots
 godot --headless --editor demo/grove.tscn -- --flora-dock-test
 ```
 
+O teste `forest_bench.gd` mede um bosque de 1.600 árvores de cinco espécies e vinte variantes. Após 75 quadros de aquecimento, coleta 180 quadros no verão e repete no inverno. Os tempos estão em milissegundos. Use a mesma GPU, câmera e resolução e evite outras cargas gráficas. As capturas opcionais são feitas após cada medição.
+
 O catálogo verifica sementes, RON/YAML, cortes, crescimento, frutos, fogo e o índice com 100 mil posições. Se o mapa do VaelGo estiver presente, gera as variantes reais. Isso não mede o custo de renderizar 100 mil árvores. O teste da floresta cobre colheita independente, entalhe, queda, impacto, toras, rebrota e restauração. As capturas ficam em `.build/`.
 
-O teste `authored.gd` compara cada variante do mapa com a referência serializada. O teste `procedural.gd` usa uma semente editada, verifica a mudança da ramificação, o espaçamento mínimo, o intervalo das toras e o avanço do crescimento.
+O teste `authored.gd` compara cada variante do mapa com a referência serializada. O teste `procedural.gd` gera os 22 modelos com semente editada e confere índices, normais, limites e redução de detalhe. Também verifica ramificação, identificação dos frutos, espaçamento mínimo, intervalo das toras e crescimento.
 
 A paridade exata da geometria vale para as formas adultas de referência. Para outras sementes e ajustes, o gerador C++ reproduz as regras principais de distribuição e ramificação. A curvatura, os colares, o desenho das folhas, o formato dos frutos na copa, o amadurecimento e alguns parâmetros de malha podem diferir do fork. O crescimento GPU das referências interpola 33 amostras por espécie. O leitor implementa os campos e o formato de arquivos de árvore e não cobre a sintaxe geral de RON ou YAML. Verifique as espécies personalizadas no editor antes de incorporá-las ao mapa.
 
 A iluminação, a física de queda, o atlas e as folhas soltas são adaptações para Godot. A grade de fogo simula uma região de cada vez. Iniciar um foco distante desloca a grade e mantém as marcas de queima nas árvores. Folhas e frutos já soltos são efeitos transitórios. O salvamento guarda as colheitas por árvore. A equivalência visual e de desempenho com o renderer original continua em avaliação.
 
 [Licença do bevy_flora](LICENSE.bevy_flora) · [Texturas CC0](addons/godot_flora/CREDITS.md) · [Integração no VaelGo](../../VaelGo/docs/FLORA.md)
+
+## Exportação procedural para CelerOS
+
+O [FloraTree3D](addons/godot_flora/tree.gd) oferece o hook opcional `_c3d_export()`. Ele usa a mesma consulta de parâmetros do Inspector, incluindo arquivo RON ou YAML, preset, semente, campos e cores. O [núcleo dos galhos](addons/godot_flora/branching.h) é compilado tanto na extensão do Godot quanto no módulo nativo da S31. Recompile com `tools/build.sh` e reinstale com `tools/install.sh /caminho/do/projeto` para atualizar a extensão e o cabeçalho juntos.
+
+O C3D envia apenas os parâmetros necessários. Na abertura, a placa escolhe os galhos principais e constrói uma copa de baixa resolução. A idade é uma aproximação estática. A [integração e seus limites](../../C3D/docs/godot-flora.md) ficam documentados no C3D.

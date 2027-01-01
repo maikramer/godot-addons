@@ -6,7 +6,7 @@ test -f "$dest/project.godot"
 target="$dest/addons/godot_flora"
 mkdir -p "$target/bin"
 shopt -s nullglob
-cp addons/godot_flora/*.{gd,gdshader,gdshaderinc,gdextension,cfg,uid,md} "$target/"
+cp addons/godot_flora/*.{gd,gdshader,gdshaderinc,gdextension,cfg,uid,md,h} "$target/"
 cp LICENSE.bevy_flora .build/godot-cpp/LICENSE.md "$target/"
 for d in bark leaves; do
     mkdir -p "$target/$d"

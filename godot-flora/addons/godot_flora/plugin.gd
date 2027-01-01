@@ -4,6 +4,7 @@ const TreeScript = preload("res://addons/godot_flora/tree.gd")
 var preset: OptionButton
 var gap: SpinBox
 var variation: SpinBox
+var branch_variation: CheckButton
 var search: LineEdit
 var target: TreeScript
 var info: Label
@@ -52,6 +53,11 @@ func _enter_tree() -> void:
 	brush("Plantar no 3D", 7.)
 	gap = number("Distância", 1., 16., .5, 4.)
 	variation = number("Variação", 0., .5, .05, .15)
+	branch_variation = CheckButton.new()
+	branch_variation.text = "Variar copas por posição"
+	branch_variation.tooltip_text = "Gera uma semente por posição no bosque. Desligue para repetir a árvore escolhida."
+	branch_variation.button_pressed = true
+	panel.add_child(branch_variation)
 	choose(0)
 	var script_tree := TreeScript.new()
 	for prop in script_tree.get_property_list():
@@ -88,6 +94,7 @@ func _enter_tree() -> void:
 			catalog.item_selected.connect(_select_species)
 	action("Plantar na seleção", "Add", _plant)
 	section("Árvore selecionada", "Edit")
+	action("Nova semente", "Reload", _next_seed)
 	search = LineEdit.new()
 	search.placeholder_text = "Filtrar parâmetros…"
 	search.clear_button_enabled = true
@@ -168,6 +175,11 @@ func _test() -> void:
 		get_undo_redo().get_object_history_id(tree)
 	)
 	var ok := not tree.result.is_empty() and (catalog == null or tree.source_ron != "")
+	var previous := int(tree.describe().seed)
+	_next_seed()
+	ok = ok and tree.override_seed and tree.describe().seed != previous
+	history.undo()
+	ok = ok and not tree.override_seed and tree.describe().seed == previous
 	amount.value = amount.min_value + (amount.max_value - amount.min_value) * .25
 	_set_field()
 	ok = ok and tree.fields.size() == 1
@@ -211,6 +223,7 @@ func choose(i: int) -> void:
 		radius.get_parent().visible = i != 0
 		gap.get_parent().visible = i == 1
 		variation.get_parent().visible = i == 1
+		branch_variation.visible = i == 1
 		radius.value = [1., 7., 4., 3.][i]
 		enabled.text = ["Plantar no 3D", "Pintar bosque", "Remover no 3D", "Selecionar no 3D"][i]
 
@@ -305,6 +318,22 @@ func _show(i: int) -> void:
 	amount.step = 1. if s.kind in ["Count", "Integer", "U32"] else .001
 	amount.suffix = s.unit
 	amount.value = known[s.path]
+
+
+func _next_seed() -> void:
+	if not is_instance_valid(target):
+		return
+	var params := target.describe()
+	if params.has("error"):
+		info.text = params.error
+		return
+	var undo := get_undo_redo()
+	undo.create_action("Flora · nova semente", UndoRedo.MERGE_DISABLE, target)
+	undo.add_do_property(target, "seed_value", wrapi(int(params.seed) + 1, -2147483648, 2147483648))
+	undo.add_do_property(target, "override_seed", true)
+	undo.add_undo_property(target, "seed_value", target.seed_value)
+	undo.add_undo_property(target, "override_seed", target.override_seed)
+	undo.commit_action()
 
 
 func _set_field() -> void:
@@ -418,32 +447,45 @@ func commit_drag() -> void:
 	if not prototype:
 		return
 	undo.create_action("Flora · plantar", UndoRedo.MERGE_DISABLE, root)
-	queue_trees(undo,root,prototype,positions,variation.value if mode_id == 1 else -1.)
+	queue_trees(
+		undo, root, prototype, positions, variation.value if mode_id == 1 else -1.,
+		mode_id == 1 and branch_variation.button_pressed
+	)
 	undo.commit_action()
 	info.text = "%d árvores · máximo 32 por traço" % positions.size()
 
 
 # Index by world cell so changing the stroke length does not reshuffle existing candidates.
-static func grove_positions(path: Array[Vector3], reach: float, step: float, occupied: Array[Vector2], cast: Callable, allowed := Callable(), seed_value := 0) -> Array[Vector3]:
+static func grove_positions(
+	path: Array[Vector3],
+	reach: float,
+	step: float,
+	occupied: Array[Vector2],
+	cast: Callable,
+	allowed := Callable(),
+	seed_value := 0
+) -> Array[Vector3]:
 	var positions: Array[Vector3] = []
 	var rng := RandomNumberGenerator.new()
 	var extent := ceili(reach / step) + 1
 	var visited := {}
 	for center in path:
-		var origin := Vector2(center.x,center.z)
-		for x in range(-extent,extent+1):
-			for z in range(-extent,extent+1):
-				var cell := Vector2i((origin / step).round()) + Vector2i(x,z)
+		var origin := Vector2(center.x, center.z)
+		for x in range(-extent, extent + 1):
+			for z in range(-extent, extent + 1):
+				var cell := Vector2i((origin / step).round()) + Vector2i(x, z)
 				if visited.has(cell):
 					continue
-				rng.seed = hash([cell,seed_value])
-				var at := Vector2(cell) * step + Vector2(rng.randf()-.5,rng.randf()-.5)*step*.55
+				rng.seed = hash([cell, seed_value])
+				var at := (
+					Vector2(cell) * step + Vector2(rng.randf() - .5, rng.randf() - .5) * step * .55
+				)
 				if at.distance_to(origin) > reach:
 					continue
 				visited[cell] = true
 				if occupied.any(func(p): return at.distance_to(p) < step):
 					continue
-				var hit: Vector3 = cast.call(Vector3(at.x,center.y+16.,at.y),Vector3.DOWN)
+				var hit: Vector3 = cast.call(Vector3(at.x, center.y + 16., at.y), Vector3.DOWN)
 				if not hit.is_finite() or (allowed.is_valid() and not allowed.call(hit)):
 					continue
 				occupied.append(at)
@@ -453,20 +495,33 @@ static func grove_positions(path: Array[Vector3], reach: float, step: float, occ
 	return positions
 
 
-static func queue_trees(undo: EditorUndoRedoManager, root: Node3D, prototype: TreeScript, positions: Array[Vector3], spread: float) -> void:
+static func queue_trees(
+	undo: EditorUndoRedoManager,
+	root: Node3D,
+	prototype: TreeScript,
+	positions: Array[Vector3],
+	spread: float,
+	vary_crowns := false
+) -> void:
 	var rng := RandomNumberGenerator.new()
+	var base_seed := int(prototype.describe().get("seed", 0)) if vary_crowns else 0
 	for i in positions.size():
 		var tree := prototype if i == 0 else TreeScript.new()
 		tree.name = prototype.name
 		tree.preset = prototype.preset
 		tree.source_ron = prototype.source_ron
 		tree.position = root.to_local(positions[i])
+		if vary_crowns:
+			# Terrain edits and the order of strokes must not reshuffle the grove.
+			var cell := Vector2i(roundi(positions[i].x * 100.), roundi(positions[i].z * 100.))
+			tree.override_seed = true
+			tree.seed_value = wrapi(hash([base_seed, cell]), -2147483648, 2147483648)
 		tree.follow_landscape = true
 		if spread >= 0.:
 			rng.seed = hash(positions[i])
 			tree.rotation.y = rng.randf() * TAU
-			tree.scale = Vector3.ONE * (1. + rng.randf_range(-spread,spread))
-		undo.add_do_method(root,"add_child",tree,true)
-		undo.add_do_property(tree,"owner",root)
+			tree.scale = Vector3.ONE * (1. + rng.randf_range(-spread, spread))
+		undo.add_do_method(root, "add_child", tree, true)
+		undo.add_do_property(tree, "owner", root)
 		undo.add_do_reference(tree)
-		undo.add_undo_method(root,"remove_child",tree)
+		undo.add_undo_method(root, "remove_child", tree)

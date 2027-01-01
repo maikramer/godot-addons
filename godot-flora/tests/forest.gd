@@ -35,6 +35,40 @@ func go() -> void:
 			break
 		await process_frame
 	verify(f.pools.size() == 5 and f.batches.size() > 0 and f.bodies.has("a"), "pool and collider")
+	f._stream(cam, cam.position, 0.)
+	var grouped := f.batches.size()
+	var instances := 0
+	for batch in f.batches.values():
+		instances += batch.multimesh.visible_instance_count
+	f.batch_size = 12.
+	f._stream(cam, cam.position, 0.)
+	for batch in f.batches.values():
+		instances -= batch.multimesh.visible_instance_count
+	verify(f.batches.size() > grouped and instances == 0, "spatial batches keep all instances")
+	var apple: Dictionary = f.pools["apple#0"]
+	var batch: MultiMesh
+	for node in f.batches.values():
+		if node.multimesh.mesh == apple.meshes[0]:
+			batch = node.multimesh
+			break
+	verify(batch != null, "close tree retains full detail")
+	if batch:
+		f.year = .94
+		f._stream(cam, cam.position, 0.)
+		verify(batch.mesh == apple.bare_meshes[0] and batch.mesh.get_surface_count() == 1, "winter wood only")
+		f.year = .015
+		f._stream(cam, cam.position, 0.)
+		verify(batch.mesh == apple.meshes[0], "spring restores blossoms on the same batch")
+		f.year = .28
+	var original_fov := cam.fov
+	cam.fov = 85.
+	var wide := FloraLibrary.lod_factor(cam)
+	cam.fov = 35.
+	verify(FloraLibrary.lod_factor(cam) > wide, "zoom increases apparent size")
+	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+	verify(FloraLibrary.lod_factor(cam) == 0., "orthographic zoom uses size")
+	cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+	cam.fov = original_fov
 	var count := f.ripe("a").size()
 	verify(
 		(

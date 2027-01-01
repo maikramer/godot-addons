@@ -122,7 +122,7 @@ func material(r: Dictionary, part: int, instanced: bool) -> ShaderMaterial:
 		"instanced": instanced,
 		"style": ["Natural", "Painterly", "Toon"].find(r.style),
 		"deciduous": r.autumn != null,
-		"flowering": r.bloom != null,
+		"needles": part == 1 and r.get("needle_spray", r.bark in ["Pine", "KnottedPine", "Metasequoia"]),
 		"undergrowth": r.under,
 		"bark_width": Vector2(r.smooth, r.fissured),
 		"response":
@@ -145,7 +145,9 @@ func material(r: Dictionary, part: int, instanced: bool) -> ShaderMaterial:
 		params.veined = true
 		params.veins = veins
 	if part == 4:
-		params.atlas = texture(r.atlas.pixels, atlas_size * 8, atlas_size * 2, Image.FORMAT_RGBA8)
+		var layers: int = r.atlas.get("layers", 2)
+		params.atlas_rows = float(layers)
+		params.atlas = texture(r.atlas.pixels, atlas_size * 8, atlas_size * layers, Image.FORMAT_RGBA8)
 		params.atlas_span = r.atlas.span
 		params.atlas_y = r.atlas.center
 	if r.has("state"):
@@ -154,6 +156,14 @@ func material(r: Dictionary, part: int, instanced: bool) -> ShaderMaterial:
 	for key in params:
 		m.set_shader_parameter(key, params[key])
 	return m
+
+
+## Adapt distance to apparent size. A full-height tree at the default FOV
+## keeps the configured distances. Zooming in restores detail on smaller trees.
+static func lod_factor(camera: Camera3D) -> float:
+	if camera.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		return 0.
+	return camera.get_camera_projection().y.y / 16.
 
 
 static func imesh() -> Array:
@@ -188,9 +198,14 @@ func finish(r: Dictionary, instanced := false) -> Dictionary:
 	if r.has("state"):
 		r.growth_table = texture(r.state, 256, r.state.size() / 4096, Image.FORMAT_RGBAF)
 	r.meshes = []
+	# A dormant stand needs only bark. Build once per variant, not per tree,
+	# and keep the full mesh for the first spring blossoms.
+	r.bare_meshes = []
+	var deciduous := instanced and r.autumn != null and r.surfaces[1] != null
 	r.materials = {}
 	for lod in 3:
 		var mesh := ArrayMesh.new()
+		var bare := ArrayMesh.new() if deciduous else null
 		for part in 4:
 			var arrays: Variant = r.surfaces[4 * lod + part]
 			if arrays == null:
@@ -198,8 +213,14 @@ func finish(r: Dictionary, instanced := false) -> Dictionary:
 			if not r.materials.has(part):
 				r.materials[part] = material(r, part, instanced)
 			append(mesh, arrays, r.materials[part])
+			if bare and part in [0, 3]:
+				append(bare, arrays, r.materials[part])
 		if mesh.get_surface_count() > 0:
 			r.meshes.append(mesh)
+			if bare:
+				r.bare_meshes.append(bare if bare.get_surface_count() else mesh)
+	# Use all three axes so a broad, low tree still gets a detailed crown.
+	r.extent = r.meshes[0].get_aabb().get_longest_axis_size() if not r.meshes.is_empty() else 0.
 	if r.has("atlas") and r.atlas.has("pixels"):
 		var quad := ArrayMesh.new()
 		r.materials[4] = material(r, 4, instanced)

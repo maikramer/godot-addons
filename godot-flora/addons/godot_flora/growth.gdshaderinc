@@ -5,7 +5,7 @@ vec4 record_at(int i) {
 	return texelFetch(growth_table, ivec2(i % 256, i / 256), 0);
 }
 
-vec3 grown(vec4 tag, vec4 axis, vec4 off, inout float radius) {
+vec3 grown(vec4 tag, vec4 axis, vec4 off, inout float radius, inout float leaf_scale) {
 	int kind = int(tag.y);
 	if (kind >= 7) {
 		vec4 header = record_at(0);
@@ -32,7 +32,8 @@ vec3 grown(vec4 tag, vec4 axis, vec4 off, inout float radius) {
 	radius = mix(b.x,b.y,axis.w);
 	if (kind == 1) {
 		float flush = b.w<0. ? 1. : smoothstep(0.,1.,b.w-tag.z);
-		return anchor + off.xyz*b.z*flush;
+		leaf_scale=b.z*flush;
+		return anchor + off.xyz*leaf_scale;
 	} else if (kind == 2) {
 		anchor=mix(c.xyz,d.xyz,axis.w);
 		radius=mix(c.w,d.w,smoothstep(0.,1.,axis.w));

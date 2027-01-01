@@ -14,6 +14,10 @@ signal tree_mature(id: String)
 const Lib = preload("res://addons/godot_flora/library.gd")
 const Debris = preload("res://addons/godot_flora/debris.gd")
 @export var lod_distances := Vector3(45, 110, 260)
+## Shorten LOD ranges for small trees and wide fields of view.
+@export var adaptive_lod := true
+## Width in metres for spatial batches of the two most detailed LODs. Zero groups by model only.
+@export_range(0., 256., 1., "or_greater") var batch_size := 0.
 @export_range(0., .25) var lod_blend := .08
 @export var view_radius := 680.
 @export var shadow_radius := 90.
@@ -127,6 +131,8 @@ func plant(
 		true
 	)
 	s.merge({"look": 0, "condition": 0, "amount": 3, "resource": "wood", "hits": 3, "cut": .7})
+	var dimensions := pose.basis.get_scale().abs()
+	s.scale_factor = dimensions[dimensions.max_axis_index()]
 	s.initial_condition = s.condition
 	s.illness = float(s.condition) * .5
 	s.target = s.illness
@@ -268,6 +274,10 @@ func _process(dt: float) -> void:
 
 func _stream(camera: Camera3D, focus: Vector3, dt: float) -> void:
 	var groups: Dictionary = {}
+	var span := batch_size * units_per_metre
+	var season := Lib.seasons(year)
+	var dormant := season.g >= 1. and season.a <= 0.
+	var projection := Lib.lod_factor(camera) if adaptive_lod else 0.
 	var close: Dictionary = {}
 	var alive: Dictionary = {}
 	active_ids = index.nearby(focus, view_radius * units_per_metre)
@@ -316,6 +326,9 @@ func _stream(camera: Camera3D, focus: Vector3, dt: float) -> void:
 				if camera.projection == Camera3D.PROJECTION_ORTHOGONAL
 				else distance
 			)
+			if projection > 0.:
+				var extent: float = model.extent * s.scale_factor / units_per_metre
+				d /= clampf(extent * projection, .4, 1.)
 			var level := (
 				int(d >= lod_distances.x)
 				+ int(d >= lod_distances.y)
@@ -338,8 +351,13 @@ func _stream(camera: Camera3D, focus: Vector3, dt: float) -> void:
 					custom.a = -1. - 2. * pass_index - blend
 				var shadow := distance < shadow_radius and (level < 3 or impostor_shadows)
 				var key: String = s.pool + "@" + str(level) + str(int(shadow))
+				# Godot culls a whole MultiMesh per view and shadow cascade.
+				if level < 2 and span > 0.:
+					key += ":%d:%d" % [floori(roots[i].x / span), floori(roots[i].z / span)]
 				if not groups.has(key):
-					groups[key] = [model.meshes[level], shadow, [], []]
+					var bare: bool = dormant and level < model.bare_meshes.size()
+					var mesh: Mesh = model.bare_meshes[level] if bare else model.meshes[level]
+					groups[key] = [mesh, shadow, [], []]
 				groups[key][2].append(s.pose)
 				groups[key][3].append(custom)
 		if distance < collider_radius and not s.under:
@@ -369,6 +387,8 @@ func _stream(camera: Camera3D, focus: Vector3, dt: float) -> void:
 			node.global_transform = Transform3D.IDENTITY
 			batches[key] = node
 		var mm: MultiMesh = batches[key].multimesh
+		if mm.mesh != group[0]:
+			mm.mesh = group[0]
 		var count: int = group[2].size()
 		if mm.instance_count < count:
 			mm.instance_count = count

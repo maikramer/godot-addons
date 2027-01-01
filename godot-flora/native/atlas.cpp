@@ -10,7 +10,8 @@ Dictionary bake_views(const Array &surfaces, int size, float degrees) {
   if (surfaces.size() < 3 || size < 16 || size > 256 || !std::isfinite(degrees))
     return out;
   float radius = .01f, ymin = 0, ymax = 0;
-  for (int i = 0; i < 2; ++i) {
+  const int layers = surfaces[2].get_type() == Variant::ARRAY ? 3 : 2;
+  for (int i = 0; i < layers; ++i) {
     if (surfaces[i].get_type() != Variant::ARRAY)
       continue;
     Array m = surfaces[i];
@@ -31,11 +32,18 @@ Dictionary bake_views(const Array &surfaces, int size, float degrees) {
   out["center"] = mid;
   const int count = size * size * 8;
   PackedByteArray pixels;
-  pixels.resize(count * 4 * 2);
+  pixels.resize(count * 4 * layers);
+  out["layers"] = layers;
   pixels.fill(0);
   auto data = pixels.ptrw();
   std::vector<float> zbuf(count, -1e12f);
-  for (int layer = 0; layer < 2; ++layer) {
+  std::vector<float> flower_depth;
+  for (int layer = 0; layer < layers; ++layer) {
+    // Both foliage and flowers can be hidden by wood. Save the wood depth
+    // before drawing leaves so flowers can open on bare branches.
+    if (layers == 3 && layer == 1)
+      flower_depth = zbuf;
+    auto &depth = layer == 2 ? flower_depth : zbuf;
     if (surfaces[layer].get_type() != Variant::ARRAY)
       continue;
     Array m = surfaces[layer];
@@ -62,6 +70,10 @@ Dictionary bake_views(const Array &surfaces, int size, float degrees) {
       }
       for (int j = 0; j < idx.size(); j += 3) {
         int ia = idx[j];
+        // Fruit has its own harvest state and should not become evergreen
+        // pixels (or flowers) in the far silhouette.
+        if (layer == 1 && color.size() == pos.size() && color[ia].a < .5f)
+          continue;
         auto a = pix[ia], b = pix[idx[j + 1]], c = pix[idx[j + 2]];
         auto u = b - a, v = c - a;
         float det = u.x * v.y - u.y * v.x;
@@ -84,14 +96,17 @@ Dictionary bake_views(const Array &surfaces, int size, float degrees) {
               continue;
             int id = y * size * 8 + k * size + x;
             float z = a.z + s * u.z + t * v.z;
-            if (z <= zbuf[id])
+            if (z <= depth[id])
               continue;
-            zbuf[id] = z;
+            depth[id] = z;
             auto dst = data + 4 * (id + layer * count);
             dst[0] = std::clamp(int(tint * 125), 1, 255);
-            dst[1] = std::clamp(int(128 + 125 * norm[ia].y), 0, 255);
+            float ny = norm[ia].y * (1 - s - t) + norm[idx[j + 1]].y * s +
+                       norm[idx[j + 2]].y * t;
+            dst[1] = std::clamp(int(128 + 125 * ny), 0, 255);
             dst[2] = int(moment * 255);
-            dst[3] = 255;
+            // A flower behind a leaf is visible only after that leaf falls.
+            dst[3] = layer == 2 && z < zbuf[id] ? 127 : 255;
           }
       }
     }
