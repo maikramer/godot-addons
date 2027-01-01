@@ -157,38 +157,14 @@ D Simulation::scores(Agent &a) {
         !nearest(a, "Friend"))
       continue;
     S need = str(act, "need"), curve = str(act, "curve");
-    float x = val(a.needs, need);
-    if (need == "Safety")
-      x = 100 - x;
-    if (need == "Fight" && x < 70)
-      x = 0;
-    if (need == "Fatigue")
-      x += (awake ? 0 : 55) + (a.limping ? 35 : 0);
-    if (need == "Fear")
-      x = 25 + .8f * a.fear;
-    if (need == "Calm")
-      x = .55f * (100 - a.fear);
-    if (need == "Curiosity")
-      x = 20 + val(a.traits, "Curiosity") * .6f;
-    if (need == "Boredom")
-      x = 30 + val(a.traits, "Energy") * .2f;
-    x /= 100;
-    if (curve == "Accelerating")
-      x *= x;
-    else if (curve == "FastStart")
-      x = std::sqrt(x);
-    else if (curve == "Step")
-      x = x < .6f ? 0 : 1;
-    x *= val(act, "weight", 1) * (awake               ? 1.f
-                                  : need == "Fatigue" ? 1.6f
-                                                      : .35f);
-    if (need == "Fatigue" || need == "Company" || need == "Hunger")
-      x *= 1 + (need == "Fatigue" ? -.3f : .3f) *
-                   (val(a.traits, need == "Fatigue"   ? "Energy"
-                                  : need == "Company" ? "Social"
-                                                      : "Appetite") -
-                    50) /
-                   50;
+    float x = utility(factor(need), factor(curve), val(a.needs, need), a.fear,
+                      awake, a.limping, val(act, "weight", 1),
+                      [&](Factor key) {
+                        return val(a.traits, key == Factor::Curiosity ? "Curiosity"
+                                           : key == Factor::Energy    ? "Energy"
+                                           : key == Factor::Social    ? "Social"
+                                                                     : "Appetite");
+                      }, [](float v) { return std::sqrt(v); });
     A shifts = list(a.learning, "shifts");
     for (int j = 0; j < shifts.size(); j++) {
       A shift = arr(shifts[j]);
@@ -492,10 +468,7 @@ void Simulation::think(Agent &a, float dt) {
     if (mark.species == a.species && mark.meaning == "Safe" &&
         a.pos.distance_to(mark.p) <= 6)
       safe = true;
-  float fear = val(a.traits, "Fear") / 100;
-  a.fear = bound(a.fear +
-                 best * (.4f + fear * 1.2f) * 60 * dt * (scared ? 1.2f : 1.f) -
-                 8 * (.5f + (1 - fear)) * (safe ? 1.5f : 1.f) * dt);
+  a.fear = fear_step(a.fear, val(a.traits, "Fear"), best, dt, scared, safe);
   if (!a.node.is_empty()) {
     if (a.time <= 0)
       react(a, list(reaction(a), "next"));
@@ -735,6 +708,16 @@ void Simulation::move(Agent &a, float dt) {
       a.target = *a.goal + delta.normalized().orthogonal() *
                                std::sin(elapsed * 7 + (a.id % 97) * .37f) *
                                std::min(2.f, distance * .22f);
+  }
+}
+// Damage may arrive between a step and the moment its rows are read.
+void Simulation::refresh(D result) const {
+  A rows = list(result, "agents");
+  for (int i = 0; i < rows.size(); i++) {
+    D row = obj(rows[i]);
+    auto found = agents.find(int(row["id"]));
+    if (found != agents.end())
+      row["health"] = found->second.hp;
   }
 }
 D Simulation::step(D input) {

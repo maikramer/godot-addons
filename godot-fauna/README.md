@@ -14,6 +14,10 @@ tools/install.sh ../../VaelGo
 
 O jogo recebe uma cópia de `addons/godot_fauna`. Edite aqui e repita a instalação a cada alteração. Reinicie o editor após substituir a biblioteca. Em outro projeto, ative **Fauna** em **Projeto → Configurações do projeto → Plugins** para editar os cérebros e incluir os ficheiros de dados RON no pacote exportado.
 
+## Exportação para C3D
+
+Após `spawn`, o exportador pode consultar `world.kernel.dispatch({"op":"export_agent","id":id})`. A resposta inclui a definição da espécie, o relatório do agente e o estado do PCG32 em pares de palavras de 32 bits. A consulta preserva a sequência de sorteios. O ficheiro [noetic.h](addons/godot_fauna/noetic.h) partilha o gerador, as curvas de utilidade e o cálculo de medo com o perfil da S31. Recompile a extensão e instale a pasta completa para usar esta operação.
+
 ## Primeira simulação
 
 Os cinco exemplos em `kernel/assets` são coelho, javali, ave, veado e humano. No projeto de destino use o caminho local do seu RON. O exemplo abaixo corre neste projeto. O teste [meadow.gd](tests/meadow.gd) reproduz o cenário de integração original durante 46.080 passos.
@@ -45,6 +49,16 @@ func _physics_process(delta: float) -> void:
 - `step` recebe dt e um dicionário opcional. `bodies` contém [id, posição, caminho falhou, em combate com o jogador]. `players` contém [posição, velocidade]. `noises` e `fruit` são listas de posições e `carcasses` contém [posição, grupo que abateu]. O ambiente aceita hour, seconds_per_hour, wind e storm. O relógio interno arranca às 8h com 50 segundos por hora. O pensamento é distribuído a 10 Hz por omissão. A ação e os efeitos ocorrem em cada passo.
 - O retorno inclui target, gaze, gait, speed, activity, anim, stage, health, hunger, fear, thirst, fatigue, alpha, role, prey e breath. O sinal `event` publica alarm, bite, ate, damage, challenge e social. A simulação já aplicou os danos entre indivíduos.
 - `state(id)` mostra as necessidades, memória, reputação, traços, aprendizagem e facção. `request` expõe ainda agents, extensions, factions, stance, player_act, sandbox e reset. O modo `scheduled` deixa o jogo selecionar e executar a rotina. `scores` fornece os pesos e `complete` comunica uma atividade terminada e o parceiro opcional. Use `leader` com pares de identificador e bónus para eleger o líder de um grupo e `social` para registar uma interação. O pedido `line_burrow` reserva um rato calmo para o transporte de um galho. O jogo assume o trajeto e liberta a reserva em caso de perigo. Veja [o tratamento dos pedidos](native/simulation.cpp).
+
+## Corpos, grupo e habitat em C++
+
+O jogo configura e decide em GDScript. O C++ faz o trabalho de cada tick.
+
+- `FaunaBody` estende `CharacterBody3D`. Faz a viragem, aceleração, separação, gravidade e deslocamento. Longe do foco segue a altura do terreno em vez de colidir, pensa menos vezes e anima em passos maiores. Escreva `steer`, `pace` e `look` em `_think(delta)`. São opcionais `_animate(speed)`, `_moved(delta)` e `_sleep()`. O `delta` de `_think` inclui todo o tempo desde a última decisão. `relaxed` permite pensar menos, `think_rate` fixa um ritmo próprio e `wake()` força uma decisão no próximo tick. `held` em `_think` prende o corpo nesse tick.
+- `FaunaMotion` é um recurso com todos os números: distâncias, ritmos em Hz, aceleração, separação, gravidade. Guarde como `.tres`, edite no Inspetor e atribua a `motion`. Cada corpo pode ter o seu.
+- `FaunaCrowd` é partilhado pelos corpos. Guarda `focus` (quem é observado), `terrain` (objeto com `height(x, z)` e `depth(x, z)`) e `sheltered`. `refresh` é chamado uma vez por tick, antes do primeiro corpo. `near(at, radius)` devolve os vizinhos ativos.
+- `FaunaHabitat` é um recurso que procura pasto, abrigo e margens. `survey` responde na hora. `begin`, `is_ready` e `take` fazem o mesmo numa thread. O terreno precisa de `surface(x, z)` seguro entre threads.
+- `begin(dt, inputs)` e `finish()` em `world.gd` correm um passo da simulação numa thread. Não altere as entradas até recolher. Os outros pedidos continuam seguros e esperam pelo passo.
 
 ## Autoria e diagnóstico
 

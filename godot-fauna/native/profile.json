@@ -1,1 +1,1 @@
-{"enabled_classes":["RefCounted","FileAccess","JSON","OS","Engine","WorkerThreadPool","ProjectSettings","Mesh","ArrayMesh","Resource"]}
+{"enabled_classes":["RefCounted","FileAccess","JSON","OS","Engine","WorkerThreadPool","ProjectSettings","Resource","CharacterBody3D","AnimationPlayer"]}

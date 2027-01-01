@@ -49,7 +49,25 @@ func features(sites: Array) -> void:
 func step(dt: float, inputs := {}) -> Array:
 	var frame := inputs.duplicate()
 	frame.dt = dt
-	var result := request({"op":"step", "frame":frame})
+	return deliver(request({"op":"step", "frame":frame}))
+
+
+## Like step(), on a worker thread. Collect the rows with finish() on a later tick.
+## Leave the inputs alone until then.
+func begin(dt: float, inputs := {}) -> void:
+	var frame := inputs.duplicate()
+	frame.dt = dt
+	kernel.begin_step(frame)
+
+
+func finish() -> Array:
+	var result := kernel.finish_step()
+	if result.has("error"):
+		push_error("Fauna: " + result.error)
+	return deliver(result)
+
+
+func deliver(result: Dictionary) -> Array:
 	for data: Dictionary in result.get("events", []):
 		event.emit(data)
 	return result.get("agents", [])

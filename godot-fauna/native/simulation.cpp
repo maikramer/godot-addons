@@ -317,6 +317,12 @@ D Simulation::dispatch(const D &q) {
   }
   int id = q.get("id", 0);
   Agent &a = get(id);
+  if (op == "export_agent") {
+    // Exact unsigned words survive JSON export to a target without float64.
+    auto words = [](uint64_t n) { return A::make(uint32_t(n), uint32_t(n >> 32)); };
+    return dict({{"definition", a.sp.duplicate(true)}, {"agent", a.report()},
+                 {"state", words(a.rng.state)}, {"stream", words(a.rng.inc)}});
+  }
   if (op == "agent_state")
     return a.report();
   if (op == "remove") {

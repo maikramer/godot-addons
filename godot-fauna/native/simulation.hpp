@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-#include <bit>
+#include "../addons/godot_fauna/noetic.h"
 #include <cmath>
 #include <godot_cpp/classes/json.hpp>
 #include <map>
@@ -41,36 +41,6 @@ inline P point(V v) {
   return P(float(a[0]), float(a[1]));
 }
 inline V pair(Point p) { return p ? V(A::make(p->x, p->y)) : V(); }
-struct Rng {
-  uint64_t state = 0, inc = 0;
-  uint32_t next() {
-    uint64_t prev = state;
-    state = prev * 6364136223846793005ULL + inc;
-    return std::rotr(uint32_t(((prev >> 18) ^ prev) >> 27), int(prev >> 59));
-  }
-  void seed(uint64_t n) {
-    state = n;
-    inc = 11634580027462260723ULL;
-    auto word = [&]() {
-      next();
-      return std::rotr(uint32_t(((state >> 18) ^ state) >> 27),
-                       int(state >> 59));
-    };
-    auto wide = [&]() {
-      uint64_t low = word();
-      return low | (uint64_t(word()) << 32);
-    };
-    auto start = wide();
-    inc = wide() | 1;
-    state = start + inc;
-    next();
-  }
-  float unit() { return float(next() >> 8) * 0x1p-24f; }
-  uint32_t below(uint32_t n) { return (uint64_t(next()) * n) >> 32; }
-  float range(float lo, float hi) {
-    return hi <= lo ? lo : lo + float(next() >> 9) * 0x1p-23f * (hi - lo);
-  }
-};
 struct Agent {
   int id = 0, mother = 0, alpha = 0, prey = 0, seat = 0, index = 0;
   int64_t group = 0;
@@ -151,6 +121,7 @@ struct Simulation {
   D load(const D &request);
   D spawn(const D &request);
   D step(D input);
+  void refresh(D result) const;
   D sandbox(D scenario) const;
   D scores(Agent &a);
   void think(Agent &a, float dt);
