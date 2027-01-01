@@ -48,6 +48,10 @@ A referência é [bevy-fluid, revisão usada pelo Vael](https://github.com/pleah
 
 A simulação é CPU. O trabalho 3D e a reconstrução rodam no WorkerThreadPool. A grade rasa roda em C++ na thread principal. A GPU renderiza a malha. Resolução grosseira pode perder filetes finos. Ao atingir o limite de partículas ou encontrar uma fonte dentro de um sólido, a vazão efetiva pode cair. Os contadores registram o volume aceito. Gases, oceano FFT e computação de fluidos na GPU ficam fora desta versão.
 
+## Exportação C3D
+
+O passo de águas rasas fica em `addons/godot_fluid/shallow_step.h`. A extensão e o exportador usam o mesmo cálculo com memória fornecida por cada destino. O instalador inclui esse cabeçalho. No perfil S31 com estado inicial, o C3D usa 9 × 9 células com até quatro subpassos a 30 Hz. A simulação tridimensional de partículas permanece no Godot.
+
 ## Verificação
 
 ```sh

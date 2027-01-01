@@ -1,8 +1,8 @@
 // Finite-volume shallow water. Conserved state = (depth, qx, qz).
 // Hydrostatic reconstruction balances a resting lake over an uneven bed.
 #include "fluid.hpp"
+#include "../addons/godot_fluid/shallow_step.h"
 namespace fluid {
-constexpr float gravity = 9.81f;
 bool ShallowGrid::configure(int side, float size,
                             const PackedFloat32Array &floor,
                             const PackedFloat32Array &depth) {
@@ -54,71 +54,11 @@ bool ShallowGrid::set_reservoir(const PackedVector3Array &values) {
   state = exterior;
   return true;
 }
-static float pressure(float depth) { return .5f * gravity * depth * depth; }
-void ShallowGrid::flux(int a, int b, int axis, float scale) {
-  float sill = std::max(bed[a], bed[b]);
-  auto reconstruct = [&](int i) {
-    float h = state[i].x;
-    float depth = std::max(0.f, h + (bed[i] - sill));
-    return h > .00001f ? state[i] * (depth / h) : V();
-  };
-  V l = reconstruct(a), r = reconstruct(b);
-  float u = l[axis] / std::max(.00001f, l.x),
-        v = r[axis] / std::max(.00001f, r.x);
-  float c = std::max(std::abs(u) + std::sqrt(gravity * l.x),
-                     std::abs(v) + std::sqrt(gravity * r.x));
-  V f = (l * u + r * v - (r - l) * c) * .5f;
-  f[axis] += .5f * (pressure(l.x) + pressure(r.x));
-  changes[a] -= f * scale;
-  changes[b] += f * scale;
-  changes[a][axis] -= (pressure(state[a].x) - pressure(l.x)) * scale;
-  changes[b][axis] += (pressure(state[b].x) - pressure(r.x)) * scale;
-}
 void ShallowGrid::step(float seconds) {
-  if (!n || !(seconds > 0 && seconds <= .25f))
-    return;
-  for (int k = 0; k < 256 && seconds > 0; k++) {
-    float fastest = .01f;
-    for (auto &q : state)
-      if (q.x > 1e-5f)
-        fastest =
-            std::max(fastest, std::max(std::abs(q.y), std::abs(q.z)) / q.x +
-                                  std::sqrt(gravity * q.x));
-    float dt = std::min(seconds, .22f * dx / fastest), scale = dt / dx;
-    seconds -= dt;
-    std::fill(changes.begin(), changes.end(), V());
-    for (int z = 0; z < n; z++)
-      for (int x = 0; x < n; x++) {
-        int i = z * n + x;
-        if (x)
-          flux(i - 1, i, 1, scale);
-        if (z)
-          flux(i - n, i, 2, scale);
-        // Reflective domain walls.
-        float p = pressure(state[i].x) * scale;
-        if (x == 0)
-          changes[i].y += p;
-        if (x == n - 1)
-          changes[i].y -= p;
-        if (z == 0)
-          changes[i].z += p;
-        if (z == n - 1)
-          changes[i].z -= p;
-      }
-    for (int i = 0; i < n * n; i++) {
-      if (!exterior.empty() &&
-          (i < n || i >= n * (n - 1) || i % n == 0 || i % n == n - 1)) {
-        state[i] = exterior[i];
-        continue;
-      }
-      V &q = state[i];
-      q += changes[i];
-      q.x = std::max(0.f, q.x);
-      float drag = q.x < .0001f ? 0.f : 1.f / (1 + dt * .08f / q.x);
-      q.y *= drag;
-      q.z *= drag;
-    }
-  }
+  auto root = [](float v) { return std::sqrt(v); };
+  ShallowStep<V, decltype(root)> solver{n, dx, bed.data(), state.data(),
+      changes.data(), exterior.empty() ? nullptr : exterior.data(), root};
+  solver.step(seconds, 256);
 }
 void ShallowGrid::add_water(int x, int z, float amount, Vector2 v) {
   if (x < 0 || x >= n || z < 0 || z >= n || !std::isfinite(amount) ||

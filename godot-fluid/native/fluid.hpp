@@ -63,7 +63,6 @@ class ShallowGrid : public RefCounted {
   float dx = 1;
   std::vector<V> state, changes, exterior;
   std::vector<float> bed;
-  void flux(int a, int b, int axis, float scale);
 
 protected:
   static void _bind_methods();
