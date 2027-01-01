@@ -10,6 +10,7 @@
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/packed_float32_array.hpp>
+#include <godot_cpp/variant/packed_int32_array.hpp>
 #include <vector>
 #include <unordered_map>
 
@@ -140,7 +141,8 @@ struct Instance {
 };
 // Counting sort by stable random rank, so visible_instance_count can drop
 // an unbiased suffix with distance, without rebuilding or moving any root.
-PackedFloat32Array pack(const std::vector<Instance> &instances) {
+PackedFloat32Array pack(const std::vector<Instance> &instances,
+                        PackedInt32Array &ends, int buckets) {
   std::array<int, 256> offset{};
   auto bucket = [](const Instance &i) { return int(i.data[15] * 256); };
   for (auto &i : instances)
@@ -157,6 +159,12 @@ PackedFloat32Array pack(const std::vector<Instance> &instances) {
   for (auto &i : instances) {
     int k = offset[bucket(i)]++;
     std::copy_n(i.data.data(), 16, out + 16 * k);
+  }
+  // After scattering, each offset points just past its bucket. Retain only
+  // the occupied rank range so distant patches cost at most 128 extra bytes.
+  if (end && buckets) {
+    ends.resize(buckets);
+    std::copy_n(offset.data(), buckets, ends.ptrw());
   }
   return packed;
 }
@@ -177,6 +185,10 @@ protected:
     ClassDB::bind_method(
         D_METHOD("tile", "origin", "heights", "density", "seed", "rank_limit"),
         &GrassScatter::tile, DEFVAL(1.f));
+    ClassDB::bind_method(
+        D_METHOD("tile_patches", "origin", "heights", "density", "seed",
+                 "rank_limit", "divisions"),
+        &GrassScatter::tile_patches);
     ClassDB::bind_method(D_METHOD("sample", "position"), &GrassScatter::sample);
   }
 
@@ -268,6 +280,22 @@ public:
   }
   Array tile(Vector2i origin, PackedFloat32Array heights, float density, U seed,
              float rank_limit) const {
+    Array patches = generate(origin, heights, density, seed, rank_limit, 1, false);
+    return patches.is_empty() ? Array() : Array(patches[0]);
+  }
+
+  // Partition the existing roots, never the height samples. The RNG and local
+  // transforms stay identical whether this tile is split for drawing or not.
+  Array tile_patches(Vector2i origin, PackedFloat32Array heights, float density,
+                     U seed, float rank_limit, int divisions) const {
+    return generate(origin, heights, density, seed, rank_limit, divisions, true);
+  }
+
+private:
+  Array generate(Vector2i origin, const PackedFloat32Array &heights, float density,
+                 U seed, float rank_limit, int divisions, bool indexed) const {
+    if (divisions != 1 && divisions != 2)
+      return {};
     if (!(rank_limit > 0 && rank_limit <= 1) || layout.styles.empty() ||
         heights.size() != STRIDE * STRIDE || !(density >= 0 && density <= 4) ||
         Vector2(origin).length_squared() > 1e12f)
@@ -277,8 +305,12 @@ public:
       if (p.center.distance_to(Vector2(origin) + Vector2(6, 6)) <=
           p.half.length() + 10 + layout.cell * 1.42f)
         plots.push_back(p);
-    std::vector<Instance> batches[2];
-    float bottom = 1e9f, top = -1e9f;
+    struct Patch {
+      std::vector<Instance> batches[2];
+      float bottom = 1e9f, top = -1e9f;
+    };
+    std::vector<Patch> patches(divisions * divisions);
+    const int side = TILE / divisions;
     const float *h = heights.ptr() + STRIDE + 1;
     for (int z = 0; z < TILE; z++)
       for (int x = 0; x < TILE; x++) {
@@ -312,6 +344,7 @@ public:
         float scale = std::max(
             .28f, (.42f + .58f * verge) * (.48f + .52f * slope) *
                       (.44f + .56f * alt) * (.64f + .36f * site.density));
+        auto &patch = patches[(z / side) * divisions + x / side];
         U cell = pair_hash(pair_hash(origin.x + x, origin.y + z), seed);
         const float ox = unit(cell), oz = unit(pcg(cell));
         int n = int(count + unit(pcg(cell ^ 123)));
@@ -358,8 +391,8 @@ public:
           float ground =
               std::lerp(std::lerp(a[0], a[1], q.x),
                         std::lerp(a[STRIDE], a[STRIDE + 1], q.x), q.y);
-          bottom = std::min(bottom, ground);
-          top = std::max(top, ground + size);
+          patch.bottom = std::min(patch.bottom, ground);
+          patch.top = std::max(patch.top, ground + size);
           float angle = unit(pcg(key ^ 0x66)) * 6.2831853f;
           Vector2 dir(std::cos(angle), std::sin(angle));
           if (outward.length_squared() > 1e-8f) {
@@ -367,17 +400,29 @@ public:
             if (mixed.length_squared() > 1e-6f)
               dir = mixed.normalized();
           }
-          float patch = .7f * noise(p, s.color_size, 91) +
-                        .3f * noise(p, s.color_size * .45f, 317);
+          float tone = .7f * noise(p, s.color_size, 91) +
+                       .3f * noise(p, s.color_size * .45f, 317);
           // Godot MultiMesh row-major 3x4 plus INSTANCE_CUSTOM.
-          batches[b.flower].push_back(
+          patch.batches[b.flower].push_back(
               {{dir.x * width, 0, -dir.y, x + q.x, 0, size, 0, ground - .025f,
-                dir.y * width, 0, dir.x, z + q.y, float(b.row), patch,
+                dir.y * width, 0, dir.x, z + q.y, float(b.row), tone,
                 unit(key), rank}});
         }
       }
-    return Array::make(pack(batches[0]), pack(batches[1]),
-                       Vector2(bottom, top));
+    Array result;
+    const int buckets = indexed ? int(std::ceil(rank_limit * 256)) : 0;
+    for (auto &patch : patches) {
+      PackedInt32Array blades, flowers;
+      Array data = Array::make(pack(patch.batches[0], blades, buckets),
+                               pack(patch.batches[1], flowers, buckets),
+                               Vector2(patch.bottom, patch.top));
+      if (indexed) {
+        data.push_back(blades);
+        data.push_back(flowers);
+      }
+      result.push_back(data);
+    }
+    return result;
   }
 };
 } // namespace

@@ -34,7 +34,8 @@ func run() -> void:
 	var scene = load("res://demo.tscn").instantiate()
 	root.add_child(scene)
 	var grass = scene.get_node("Grass")
-	for tier in [1, 0, 2]:
+	var tiers := [3] if "--ultra" in OS.get_cmdline_user_args() else [1, 0, 2]
+	for tier in tiers:
 		grass.quality = tier
 		await process_frame
 		while grass.rebuild or not grass.pending.is_empty() or not grass.jobs.is_empty():

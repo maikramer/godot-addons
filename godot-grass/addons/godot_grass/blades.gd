@@ -31,7 +31,7 @@ static func palette(styles: Array) -> ImageTexture:
 
 
 # X is the side, Y the stem fraction. Z identifies the separate botanical
-# head. 0/1 encode stem/fan, 2 marks the last LOD with only the tip colour.
+# head (1), distant tip (2), or one of the two short side leaves (3/4).
 static func mesh(rows: int, flower: bool) -> ArrayMesh:
 	var vertices := PackedVector3Array()
 	var indices := PackedInt32Array()
@@ -44,9 +44,19 @@ static func mesh(rows: int, flower: bool) -> ArrayMesh:
 		if i:
 			var k := 2 * i
 			indices.append_array([k - 2, k, k - 1, k - 1, k, k + 1])
+	# Two tapered leaves on the close mesh only. Each uses two triangles
+	# and shares the root, palette, wind and footprint of the main blade.
+	if rows >= 4:
+		for kind: float in [3., 4.]:
+			var k := vertices.size()
+			vertices.append(Vector3(0, 0, kind))
+			vertices.append(Vector3(-1, .42, kind))
+			vertices.append(Vector3(1, .42, kind))
+			vertices.append(Vector3(0, 1, kind))
+			indices.append_array([k, k + 1, k + 2, k + 1, k + 3, k + 2])
 	if flower and rows > 1:
 		var start := vertices.size()
-		var segments := 24 if rows >= 5 else 4
+		var segments := 24 if rows >= 4 else 8
 		vertices.append(Vector3(0, 0, 1))
 		for i in segments:
 			vertices.append(Vector3(float(i) / segments, 1, 1))

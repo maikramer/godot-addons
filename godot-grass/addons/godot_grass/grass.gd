@@ -11,6 +11,7 @@ const RADII := [40., 70., 100., 150.]
 const DENSITY := [.6, .8, 1., 1.]
 const LIMITS := [100000, 280000, 520000, 1200000]
 const MAX_WORKERS := 4
+const MAX_RIPPLES := 4
 
 @export var enabled := true
 @export_enum("Low", "Medium", "High", "Ultra") var quality := 1:
@@ -38,13 +39,16 @@ const MAX_WORKERS := 4
 @export_range(0., 1.) var gust_pulse := 0.
 @export var tint := Vector3.ONE
 @export_range(0., 1.) var snow := 0.
+@export_range(0., 1.) var wetness := 0.
 @export_range(.1, 10.) var recovery := 1.5
 @export_range(1, 4) var tiles_per_frame := 4
 @export var preview_in_editor := true
 ## Optional host preview. Never serialize trial values into the field.
 var preview_weather: Dictionary = {}
 var gust_front := Vector4.ZERO
-var _wind_phase := 0.
+var _wind_offset := Vector2.ZERO
+var _ripples: Array[Ripple] = []
+var _fronts := PackedVector4Array()
 var sample_grid: Callable
 var style_map: Dictionary = {}
 var mask := PackedByteArray()
@@ -74,12 +78,26 @@ var _limits: Dictionary = {}
 var resident_instances := 0
 
 
+class Ripple:
+	var center: Vector2
+	var reach: float
+	var duration: float
+	var age := 0.
+
+
+class Batch extends MultiMeshInstance3D:
+	var area: Rect2
+	var flower: int
+	var rank_ends: PackedInt32Array
+
+
 class Job:
 	var scatter: GrassScatter
 	var grid: Callable
 	var origin: Vector2i
 	var density: float
 	var seed: int
+	var divisions := 1
 	var rank_limit: float
 	var task: int
 	var result: Array = []
@@ -91,7 +109,11 @@ class Job:
 			heights = grid.call(origin - Vector2i.ONE, TILE + 3)
 		else:
 			heights.resize((TILE + 3) * (TILE + 3))
-		result = scatter.tile(origin, heights, density, seed, rank_limit)
+		# The installed extension may predate per-patch sorting.
+		if scatter.has_method("tile_patches"):
+			result = scatter.call("tile_patches", origin, heights, density, seed, rank_limit, divisions)
+		else:
+			result = [scatter.tile(origin, heights, density, seed, rank_limit)]
 
 
 func _ready() -> void:
@@ -116,12 +138,18 @@ func _clear() -> void:
 	_dirty.clear()
 	last_focus = Vector3.INF
 	selected_count = 0
+	tracks.clear()
+	_ripples.clear()
+	if material:
+		material.set_shader_parameter("ripple_count", 0)
+	_elapsed = 0.
 	_active = false
 
 
 func _drop(key: Vector2i) -> void:
 	for batch: MultiMeshInstance3D in tiles.get(key, []):
 		resident_instances -= batch.multimesh.instance_count
+		selected_count -= batch.multimesh.visible_instance_count
 		batch.queue_free()
 	tiles.erase(key)
 	_limits.erase(key)
@@ -158,7 +186,7 @@ func _configure() -> bool:
 	radius = RADII[quality]
 	material.set_shader_parameter("radius", radius)
 	meshes.clear()
-	for rows: int in [5 if quality == 1 else 7, 3, 1]:
+	for rows: int in [4 if quality < 2 else 5, 3, 1]:
 		meshes.append(Blades.mesh(rows, false))
 		meshes.append(Blades.mesh(rows, true))
 	return true
@@ -235,26 +263,47 @@ func _refresh() -> void:
 	for key: Vector2i in wanted:
 		if not tiles.has(key):
 			continue
-		var d: float = wanted[key]
-		var lod := 1 if last_ortho else (0 if d < radius * .2 else (1 if d < radius * .5 else 2))
-		var fraction := 1. if last_ortho else falloff(maxf(0., d - 10.), radius)
-		for batch: MultiMeshInstance3D in tiles[key]:
-			var mm := batch.multimesh
-			var next := meshes[lod * 2 + int(batch.get_meta("flower"))]
-			if mm.mesh != next:
-				mm.mesh = next
-			var part := minf(1., fraction / maxf(_limits[key], .001))
-			var count := mini(ceili(mm.instance_count * part), LIMITS[quality] - selected_count)
-			if mm.visible_instance_count != count:
-				mm.visible_instance_count = count
+		_refresh_tile(key)
+
+
+func _refresh_tile(key: Vector2i) -> void:
+	var focus := Vector2(last_focus.x, last_focus.z)
+	var mid: bool = wanted[key] < radius * .5
+	for batch: Batch in tiles[key]:
+		# Use the closest point plus one metre of travel between selections.
+		var area := batch.area
+		var nearest := focus.distance_to(focus.clamp(area.position, area.end))
+		var close := nearest < radius * .08 + 1.
+		var lod := 1 if last_ortho else (0 if close else (1 if mid else 2))
+		var fraction := 1. if last_ortho else falloff(maxf(0., nearest - 1.), radius)
+		var mm := batch.multimesh
+		var next := meshes[lod * 2 + batch.flower]
+		if mm.mesh != next:
+			mm.mesh = next
+		# Submit the last partial rank bucket in full. The shader fades it
+		# per root, so a thin patch never loses a random strip of plants.
+		var count := 0
+		if fraction > 0.:
+			if batch.rank_ends.is_empty():
+				var part := minf(1., fraction / maxf(_limits[key], .001))
+				count = ceili(mm.instance_count * part)
+			else:
+				var bucket := mini(ceili(fraction * 256.) - 1, batch.rank_ends.size() - 1)
+				count = batch.rank_ends[bucket]
+		count = mini(count, LIMITS[quality] - selected_count)
+		if mm.visible_instance_count != count:
+			mm.visible_instance_count = count
+		if batch.visible != (count > 0):
 			batch.visible = count > 0
-			var cast := shadows and quality > 0 and (lod == 0 or quality == 3)
-			batch.cast_shadow = (
-				GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-				if cast
-				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			)
-			selected_count += count
+		var cast := shadows and quality > 0 and (lod == 0 or quality == 3)
+		var mode := (
+			GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if cast
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		)
+		if batch.cast_shadow != mode:
+			batch.cast_shadow = mode
+		selected_count += count
 
 
 func _publish(job: Job) -> void:
@@ -262,12 +311,20 @@ func _publish(job: Job) -> void:
 	_drop(key)
 	tiles[key] = []
 	_limits[key] = job.rank_limit
-	if job.result.size() != 3:
+	if job.result.size() != job.divisions * job.divisions or job.result[0].size() not in [3, 5]:
 		push_error("Invalid grass terrain grid at " + str(key))
 		return
-	var limits: Vector2 = job.result[2]
+	var side := float(TILE) / job.divisions
+	for i in job.result.size():
+		var offset := Vector2(i % job.divisions, floori(float(i) / job.divisions)) * side
+		_add_patch(key, offset, side, job.result[i])
+	generated += 1
+
+
+func _add_patch(key: Vector2i, offset: Vector2, side: float, data: Array) -> void:
+	var limits: Vector2 = data[2]
 	for i in 2:
-		var buffer: PackedFloat32Array = job.result[i]
+		var buffer: PackedFloat32Array = data[i]
 		if buffer.is_empty():
 			continue
 		var mm := MultiMesh.new()
@@ -275,23 +332,27 @@ func _publish(job: Job) -> void:
 		mm.use_custom_data = true
 		mm.mesh = meshes[i]
 		mm.custom_aabb = AABB(
-			Vector3(-2, limits.x - 1., -2), Vector3(TILE + 4, limits.y - limits.x + 2., TILE + 4)
+			Vector3(offset.x - 2., limits.x - 1., offset.y - 2.),
+			Vector3(side + 4., limits.y - limits.x + 2., side + 4.)
 		)
 		mm.instance_count = buffer.size() / 16
 		mm.buffer = buffer
 		resident_instances += mm.instance_count
-		var batch := MultiMeshInstance3D.new()
+		var batch := Batch.new()
 		batch.multimesh = mm
-		batch.set_meta("flower", i)
+		batch.area = Rect2(Vector2(key) + offset, Vector2.ONE * side)
+		batch.flower = i
+		if data.size() == 5:
+			batch.rank_ends = data[3 + i]
 		batch.material_override = material
 		batch.position = Vector3(key.x, 0, key.y)
 		add_child(batch, false, Node.INTERNAL_MODE_BACK)
 		tiles[key].append(batch)
-	generated += 1
 
 
 func _pump() -> void:
 	var published := 0
+	var capped := selected_count >= int(LIMITS[quality])
 	for key: Vector2i in jobs.keys():
 		var job: Job = jobs[key]
 		if not WorkerThreadPool.is_task_completed(job.task):
@@ -305,10 +366,15 @@ func _pump() -> void:
 				pending.append(key)
 			continue
 		_publish(job)
+		# Below the tier cap, a replacement cannot affect other tiles.
+		# At the cap, reallocate in nearest-first order after the batch.
+		if not capped:
+			_refresh_tile(key)
+			capped = selected_count >= LIMITS[quality]
 		published += 1
 		if published >= tiles_per_frame:
 			break
-	if published:
+	if published and capped:
 		_refresh()
 	for key: Vector2i in _dirty.keys():
 		if Time.get_ticks_msec() < _dirty[key] or jobs.has(key):
@@ -329,12 +395,54 @@ func _pump() -> void:
 		job.density = density * DENSITY[quality]
 		job.seed = seed
 		job.rank_limit = _capacity(wanted[key], 16.)
+		# Keep distant tiles batched. This uses the same capacity transitions
+		# as streaming, so walking across a patch never forces a new job.
+		if job.rank_limit == 1. and not last_ortho and scatter.has_method("tile_patches"):
+			job.divisions = 2
 		jobs[key] = job
 		job.task = WorkerThreadPool.add_task(job.run, false, "Grass • tile")
 
 
+## A radial impulse bends blades without painting a permanent trail.
+func ripple(at: Vector3, reach: float, duration: float = .75) -> void:
+	if not _active or not enabled or not at.is_finite():
+		return
+	if not is_finite(reach) or not is_finite(duration) or reach <= 0. or duration <= 0.:
+		return
+	var wave := Ripple.new()
+	wave.center = Vector2(at.x, at.z)
+	wave.reach = reach
+	wave.duration = duration
+	if _ripples.size() >= MAX_RIPPLES:
+		_ripples.pop_front()
+	_ripples.append(wave)
+
+
+func _advance_ripples(dt: float) -> void:
+	_fronts.resize(MAX_RIPPLES)
+	for i in range(_ripples.size() - 1, -1, -1):
+		var wave := _ripples[i]
+		wave.age += dt
+		if wave.age >= wave.duration:
+			_ripples.remove_at(i)
+	for i in _ripples.size():
+		var wave := _ripples[i]
+		var t := wave.age / wave.duration
+		var distance := wave.reach * (1. - (1. - t) * (1. - t))
+		var amplitude := smoothstep(0., .09, t) * (1. - smoothstep(.52, 1., t))
+		_fronts[i] = Vector4(wave.center.x, wave.center.y, distance, amplitude)
+	material.set_shader_parameter("ripple_count", _ripples.size())
+	if not _ripples.is_empty():
+		material.set_shader_parameter("ripples", _fronts)
+
+
 func trample(pos: Vector3, r: float = .45, strength: float = .9) -> void:
-	tracks.stamp(Vector2(pos.x, pos.z), r, clampf(strength, 0., 1.))
+	tracks.stamp(Vector2(pos.x, pos.z), r, strength)
+
+
+func trample_actor(actor: Node3D, r: float, strength: float = .9) -> void:
+	var pos := actor.global_position
+	tracks.follow(actor.get_instance_id(), Vector2(pos.x, pos.z), r, strength)
 
 
 func _interactors(focus: Vector3) -> void:
@@ -371,7 +479,7 @@ func _interactors(focus: Vector3) -> void:
 				or absf(at.y - ground[0]) > actor.get_meta("grass_max_height", 1.)
 			):
 				continue
-		trample(at, actor.get_meta("grass_radius", r), actor.get_meta("grass_strength", .9))
+		trample_actor(actor, actor.get_meta("grass_radius", r), actor.get_meta("grass_strength", .9))
 
 
 func _process(dt: float) -> void:
@@ -404,20 +512,23 @@ func _process(dt: float) -> void:
 		_select(focus, ortho)
 	if not jobs.is_empty() or not pending.is_empty() or not _dirty.is_empty():
 		_pump()
+	if not _ripples.is_empty():
+		_advance_ripples(dt)
 	_elapsed += dt
 	if _elapsed >= 1. / 30.:
 		_interactors(focus)
 		tracks.update(Vector2(focus.x, focus.z), _elapsed, recovery)
 		material.set_shader_parameter("tracks_origin", Vector2(tracks.origin) * Tracks.STEP)
 		_elapsed = 0.
-	# Integrate speed, so changing wind at noon cannot teleport the wave
-	# several kilometres as TIME * instantaneous_speed would.
-	var breeze: Vector2 = preview_weather.get("wind",wind)
-	var pulse: float = preview_weather.get("pulse",gust_pulse)
+	# Advect a periodic field in metres. A change of wind rotates the
+	# velocity without rotating the entire field around the world origin.
+	var breeze: Vector2 = preview_weather.get("wind", wind)
+	var pulse: float = preview_weather.get("pulse", gust_pulse)
 	var power := minf(1., breeze.length())
 	var speed := minf(14., 3.4 + 8.6 * power + 3. * pulse)
-	_wind_phase = fposmod(_wind_phase + dt * speed / (26. - 16. * power), 25.)
-	material.set_shader_parameter("wind_phase", _wind_phase)
+	_wind_offset = (_wind_offset + breeze.normalized() * dt * speed).posmod(64.)
+	material.set_shader_parameter("wind_offset", _wind_offset)
+	material.set_shader_parameter("wetness", preview_weather.get("wetness", wetness))
 	material.set_shader_parameter("gust_front", gust_front)
 	material.set_shader_parameter("wind", breeze)
 	material.set_shader_parameter("wind_scale", wind_scale)
@@ -436,7 +547,8 @@ func stats() -> Dictionary:
 		"queue": pending.size() + _dirty.size(),
 		"instances": selected_count,
 		"generated": generated,
-		"tracks": tracks.cells.size()
+		"tracks": tracks.cells.size(),
+		"ripples": _ripples.size()
 	}
 
 

@@ -45,7 +45,7 @@ func _enter_tree() -> void:
 	action("Ler do campo", "Reload", _refresh)
 	label("Limpar abre clareiras. Restaurar recupera a vegetação original. [ ] raio · Esc cancelar")
 	scene_changed.connect(func(_root): _refresh.call_deferred())
-	EditorInterface.get_selection().selection_changed.connect(_refresh)
+	EditorInterface.get_selection().selection_changed.connect(_selection_changed)
 	_refresh.call_deferred()
 
 
@@ -55,6 +55,12 @@ func choose(index: int) -> void:
 		cover.get_parent().visible = index == 0
 		palette.visible = index == 0 or index == 3
 		softness.get_parent().visible = index < 2
+
+
+func _selection_changed() -> void:
+	# Selecting a fence or a tree must not discard the current grass brush.
+	if selection_for(Grass) != target:
+		_refresh()
 
 
 func _refresh() -> void:
@@ -152,7 +158,7 @@ func commit_drag() -> void:
 		return
 	var weights := brush_weights(stamps(), radius.value, softness.value)
 	var style := palette.selected if mode_id == 0 else -1
-	var next := paint_cells(target,weights,style,cover.value,mode_id == 2)
+	var next := paint_cells(target, weights, style, cover.value, mode_id == 2)
 	if next != target.paint:
 		edit(target, "Relva · " + modes[mode_id].text, {"paint": next})
 
@@ -161,28 +167,34 @@ static func brush_weights(path: Array[Vector3], r: float, feather: float) -> Dic
 	var extent := ceili(r)
 	var weights := {}
 	for point in path:
-		var p := Vector2(point.x,point.z)
+		var p := Vector2(point.x, point.z)
 		var origin := Vector2i(p.floor())
-		for x in range(-extent,extent+1):
-			for z in range(-extent,extent+1):
-				var cell := origin + Vector2i(x,z)
-				var dist := p.distance_to(Vector2(cell) + Vector2(.5,.5))
+		for x in range(-extent, extent + 1):
+			for z in range(-extent, extent + 1):
+				var cell := origin + Vector2i(x, z)
+				var dist := p.distance_to(Vector2(cell) + Vector2(.5, .5))
 				if dist > r:
 					continue
 				var w := 1. if feather == 0. else 1. - smoothstep(1. - feather, 1., dist / r)
-				if w > weights.get(cell,0.):
+				if w > weights.get(cell, 0.):
 					weights[cell] = w
 	return weights
 
 
 # A negative style clears coverage without destroying the underlying palette index.
-static func paint_cells(field: Grass, weights: Dictionary, style: int, coverage: float, restore := false) -> Dictionary:
+static func paint_cells(
+	field: Grass, weights: Dictionary, style: int, coverage: float, restore := false
+) -> Dictionary:
 	var next := field.paint.duplicate()
 	for cell: Vector2i in weights:
 		if restore:
 			next.erase(cell)
 			continue
-		var base: Vector2 = field.paint[cell] if field.paint.has(cell) else field.scatter.sample(Vector2(cell) + Vector2(.5,.5))
-		var value := lerpf(base.x,coverage if style >= 0 else 0.,weights[cell])
-		next[cell] = Vector2(value,style if style >= 0 else base.y)
+		var base: Vector2 = (
+			field.paint[cell]
+			if field.paint.has(cell)
+			else field.scatter.sample(Vector2(cell) + Vector2(.5, .5))
+		)
+		var value := lerpf(base.x, coverage if style >= 0 else 0., weights[cell])
+		next[cell] = Vector2(value, style if style >= 0 else base.y)
 	return next
