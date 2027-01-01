@@ -1,0 +1,9 @@
+[configuration]
+entry_symbol = "rocks_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+linux.x86_64 = "res://addons/godot_rocks/bin/libgodot_rocks.so"
+windows.x86_64 = "res://addons/godot_rocks/bin/libgodot_rocks.dll"
+android.arm64 = "res://addons/godot_rocks/bin/android/libgodot_rocks.so"

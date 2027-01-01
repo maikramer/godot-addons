@@ -18,6 +18,7 @@ build() { # source folder, target, output folder
 }
 
 for package in godot-*/; do
+    [ -f "$package/CMakeLists.txt" ] || continue
     id=$(basename "$package")
     id=${id#godot-}
     build "$PWD/godot-$id" "godot_$id" "$PWD/godot-$id/addons/godot_$id/bin"

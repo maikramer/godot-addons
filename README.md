@@ -2,7 +2,7 @@
 
 Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um projeto Godot completo e independente, com demonstração e testes. O jogo que as usa é o [VaelGo](../VaelGo/README.md).
 
-| Pacote | Nós e classes | O que faz | Código nativo |
+| Pacote | Nós e classes | O que faz | Implementação |
 | --- | --- | --- | --- |
 | [godot-elements](godot-elements/README.md) | `Elements3D` | Céu, calendário, clima, terreno e hidrologia | C++ |
 | [godot-fauna](godot-fauna/README.md) | `FaunaKernel` | Cérebros de animais e pessoas (Noetic) | C++ |
@@ -11,6 +11,7 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 | [godot-fluid](godot-fluid/README.md) | `FluidDomain3D`, `ShallowWater3D`, `FluidBuoyancy3D` | Água 3D e águas rasas | C++ |
 | [godot-grass](godot-grass/README.md) | `GrassField3D`, `GrassScatter` | Relva, flores, espigas, vento e pisoteio | C++ e shader Godot |
 | [godot-puppet](godot-puppet/README.md) | `Puppet3D` | Ragdoll ativo para humanoides | C++ |
+| [godot-rocks](godot-rocks/README.md) | `Rock3D` | Afloramentos, jazidas, veios, cristais, lascas e seixos | C++, GDScript e shaders |
 
 ## Estrutura comum
 
@@ -18,7 +19,7 @@ Bibliotecas próprias para Godot 4.8, extraídas do Vael. Cada pasta é um proje
 - Os painéis de Flora, Elements, Grass e Fence compartilham [world_tools](world_tools/). O instalador de cada pacote copia esse diretório para `addons/world_tools/`. Nos projetos de demonstração, o diretório é um link relativo. Habilite o plugin correspondente em Projeto → Configurações do projeto → Plugins. [Guia das ferramentas](../VaelGo/docs/WORLD_TOOLS.md).
 - `native/` contém o código C++ e a integração via godot-cpp. Os scripts de jogo e do editor usam GDScript.
 - `tests/`, `demo/`, `docs/`: testes, demonstração e documentação.
-- `tools/build.sh` compila. `tools/install.sh <projeto>` copia o addon para um jogo.
+- Em pacotes com CMake, `tools/build.sh` compila a extensão. Em todos os pacotes, `tools/install.sh <projeto>` copia o addon para um jogo.
 - `.build/` e `.godot/` são caches fora do git e podem ser apagados.
 - Imagens e dados binários usam Git LFS. Clone este repositório ao lado do VaelGo, com o nome `godot-addons`.
 

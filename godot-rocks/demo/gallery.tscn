@@ -1,0 +1,100 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/godot_rocks/rock.gd" id="1"]
+
+[sub_resource type="Environment" id="Env"]
+background_mode = 1
+background_color = Color(0.47, 0.61, 0.72, 1)
+ambient_light_source = 2
+ambient_light_color = Color(0.72, 0.82, 1, 1)
+ambient_light_energy = 0.76
+tonemap_mode = 2
+ssao_enabled = true
+fog_enabled = true
+fog_density = 0.021
+fog_sky_affect = 0.35
+fog_light_color = Color(0.53, 0.67, 0.81, 1)
+fog_light_energy = 0.6
+
+[sub_resource type="StandardMaterial3D" id="Soil"]
+albedo_color = Color(0.235, 0.236, 0.21, 1)
+roughness = 1.0
+
+[sub_resource type="PlaneMesh" id="Floor"]
+material = SubResource("Soil")
+size = Vector2(100, 100)
+
+[node name="Gallery" type="Node3D"]
+
+[node name="World" type="WorldEnvironment" parent="."]
+environment = SubResource("Env")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-42, -36, 0)
+light_color = Color(1, 0.88, 0.71, 1)
+light_energy = 1.45
+shadow_enabled = true
+
+[node name="Floor" type="MeshInstance3D" parent="."]
+mesh = SubResource("Floor")
+
+[node name="Camera" type="Camera3D" parent="."]
+position = Vector3(0, 2.18, 6.65)
+rotation_degrees = Vector3(-10, 0, 0)
+fov = 42.0
+current = true
+
+[node name="Amethyst" type="Node3D" parent="."]
+position = Vector3(-2.48, 0, 0.28)
+script = ExtResource("1")
+profile = "Deposit"
+rock_seed = 9
+mineral = "amethyst"
+fragments = true
+
+[node name="Aquamarine" type="Node3D" parent="."]
+position = Vector3(0, 0, 0.45)
+script = ExtResource("1")
+rock_seed = 37
+mineral = "aquamarine"
+fragments = true
+
+[node name="Iron" type="Node3D" parent="."]
+position = Vector3(2.4, 0, -0.18)
+rotation_degrees = Vector3(0, 33, 0)
+script = ExtResource("1")
+profile = "Deposit"
+rock_seed = 11
+mineral = "iron_ore"
+fragments = true
+
+[node name="Slab" type="Node3D" parent="."]
+position = Vector3(5.7, 0, -8.9)
+script = ExtResource("1")
+profile = "Slab"
+rock_seed = 42
+
+[node name="Cliffs" type="Node3D" parent="."]
+position = Vector3(-16, 0, -26)
+script = ExtResource("1")
+profile = "Mesa"
+rock_seed = 15
+
+[node name="Ridge" type="Node3D" parent="."]
+position = Vector3(24, 0, -44)
+script = ExtResource("1")
+profile = "AlpineSpur"
+rock_seed = 14
+climate = Vector3(0, 0.3, 0.8)
+
+[node name="Coast" type="Node3D" parent="."]
+position = Vector3(-9.4, 0, -15.3)
+script = ExtResource("1")
+profile = "TidalShelf"
+rock_seed = 89
+
+[node name="Pebble" type="Node3D" parent="."]
+position = Vector3(-1.1, 0, 1.63)
+script = ExtResource("1")
+profile = "Pebble"
+rock_seed = 4
