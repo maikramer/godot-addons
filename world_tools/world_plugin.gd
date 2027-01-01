@@ -232,11 +232,11 @@ func cancel_drag() -> void:
 
 
 # Fill gaps between mouse events without bridging a jump to a distant surface.
-func stamps() -> Array[Vector3]:
+func stamps(max_gap := 64.) -> Array[Vector3]:
 	var result: Array[Vector3] = [drag[0]]
 	for i in range(1, drag.size()):
 		var distance := drag[i].distance_to(drag[i - 1])
-		var steps := ceili(distance / maxf(.5, radius.value * .5)) if distance < 64. else 1
+		var steps := ceili(distance / maxf(.5, radius.value * .5)) if distance <= max_gap else 1
 		for j in range(1, steps + 1):
 			result.append(drag[i - 1].lerp(drag[i], float(j) / steps))
 	return result
