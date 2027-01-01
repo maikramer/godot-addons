@@ -111,7 +111,7 @@ func _get_configuration_warnings() -> PackedStringArray:
 	return [problem] if problem else []
 
 
-func generate() -> void:
+func build_data(world: Transform3D) -> Dictionary:
 	var line := PackedStringArray()
 	for i in curve.point_count:
 		var p := curve.get_point_position(i)
@@ -119,10 +119,14 @@ func generate() -> void:
 	var config := overrides.duplicate()
 	config.merge({"style": style, "points": ";".join(line), "closed": closed,
 		"follow": follow, "collider": collider}, true)
-	var at := global_position
+	var at := world.origin
 	var request := {"config": config, "name": str(name), "origin": [at.x, at.y, at.z],
-		"scale": global_basis.x.length(), "yaw": atan2(-global_basis.x.z, global_basis.x.x)}
-	var data := FenceKernel.new().build(request, ground)
+		"scale": world.basis.x.length(), "yaw": atan2(-world.basis.x.z, world.basis.x.x)}
+	return FenceKernel.new().build(request, ground)
+
+
+func generate() -> void:
+	var data := build_data(global_transform)
 	if data.has("error"):
 		problem = data.error
 		return
